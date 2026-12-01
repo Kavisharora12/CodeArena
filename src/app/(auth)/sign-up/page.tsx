@@ -24,8 +24,6 @@ import { ApiResponse } from '@/types/ApiResponse';
 import { toast } from 'sonner';
 
 import { useTheme } from 'next-themes';
-import { createUserWithEmailAndPassword, sendEmailVerification, updateProfile } from 'firebase/auth';
-import { firebaseAuth } from '@/lib/firebase';
 
 
 export default function SignUpPage() {
@@ -48,41 +46,22 @@ export default function SignUpPage() {
   const onSubmit = async (data: z.infer<typeof signUpValidation>) => {
     setIsSubmitting(true);
     try {
-      const credential = await createUserWithEmailAndPassword(
-        firebaseAuth,
-        data.email,
-        data.password,
-      );
-      await updateProfile(credential.user, { displayName: data.username });
-      const idToken = await credential.user.getIdToken();
+      const response = await axios.post<ApiResponse>("/api/auth/sign-up", {
+        username: data.username,
+        email: data.email,
+        password: data.password,
+      });
 
-      await axios.post<ApiResponse>(
-        "/api/auth/sign-up",
-        { username: data.username },
-        { headers: { Authorization: `Bearer ${idToken}` } },
+      toast.success(
+        response.data.message ||
+          "Account created. Check your inbox for the verification code.",
       );
-      await sendEmailVerification(credential.user);
-
-      toast.success("Account created. Check your inbox to verify your email.");
-      router.replace(`/verify/${credential.user.uid}`);
+      router.replace(`/verify/${encodeURIComponent(data.email)}`);
     } catch (error) {
       if (axios.isAxiosError(error) && error.response) {
-        toast.error(error.response.data.message);
-      } else if (
-        error &&
-        typeof error === "object" &&
-        "code" in error &&
-        typeof error.code === "string"
-      ) {
-        const firebaseErrorMessages: Record<string, string> = {
-          "auth/email-already-in-use": "An account already exists for this email.",
-          "auth/invalid-email": "Enter a valid email address.",
-          "auth/weak-password": "Choose a stronger password.",
-        };
-        toast.error(firebaseErrorMessages[error.code] ?? "Sign up failed.");
+        toast.error(error.response.data.message || "Sign up failed.");
       } else {
-        console.error("Error in signup of user: ", error);
-        toast.error("Sign up failed");
+        toast.error("Sign up failed. Please try again.");
       }
     } finally {
       setIsSubmitting(false);
@@ -112,8 +91,8 @@ export default function SignUpPage() {
   return (
     <div className='w-full h-screen flex justify-center items-center'>
       <div className="w-[32rem] border-2 py-4 px-8 rounded-2xl flex flex-col items-center relative">
-        <div className="logo rounded-md bg-black px-2 py-1">
-          <img src="/codearena-wordmark.png" alt="CodeArena — Compete. Code. Conquer." className="h-16 w-64 object-contain" />
+        <div className="py-2">
+          <img src="/codearena-wordmark.png" alt="CodeArena — Compete. Code. Conquer." className="h-14 w-auto object-contain" />
         </div>
         <div className="w-full">
           <h1 className='text-3xl mt-8 mb-2 font-semibold'>Create Account</h1>

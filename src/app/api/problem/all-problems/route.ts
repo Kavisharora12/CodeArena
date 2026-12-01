@@ -1,16 +1,21 @@
 import { NextResponse } from "next/server";
-
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
+import { FALLBACK_PROBLEMS } from "@/lib/fallbackProblems";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const snapshot = await adminFirestore.collection("problems").get();
-    const allProblems = snapshot.docs.map((problem) => {
-      const publicProblem = { ...problem.data() };
-      delete publicProblem.testCases;
-      return { _id: problem.id, ...publicProblem };
+    const problems = await prisma.problem.findMany({
+      orderBy: { createdAt: "asc" },
+    });
+
+    const allProblems = problems.map((problem) => {
+      const { testCases, ...publicProblem } = problem;
+      return {
+        _id: problem.id,
+        ...publicProblem,
+      };
     });
 
     return NextResponse.json(
@@ -25,13 +30,18 @@ export async function GET() {
       { status: 200 },
     );
   } catch (error) {
-    console.error(
-      "Something went wrong while fetching all problems:",
-      error instanceof Error ? error.name : "UnknownError",
+    console.warn(
+      "Database unavailable while fetching all problems, serving local fallback problems:",
+      error instanceof Error ? error.message : "UnknownError",
     );
+    const allProblems = FALLBACK_PROBLEMS.map(({ testCases, ...publicProblem }) => publicProblem);
     return NextResponse.json(
-      { success: false, message: "Unable to fetch problems" },
-      { status: 500 },
+      {
+        success: true,
+        message: "Loaded local starter problems",
+        allProblems,
+      },
+      { status: 200 },
     );
   }
 }

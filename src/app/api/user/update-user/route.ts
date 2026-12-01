@@ -1,7 +1,6 @@
-import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 import { updateUserValidation } from "@/schemas/updateUserSchema";
 
@@ -24,33 +23,30 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const userRef = adminFirestore.collection("users").doc(session.uid);
-    const userSnapshot = await userRef.get();
-    if (!userSnapshot.exists) {
-      return NextResponse.json(
-        { success: false, message: "User not found" },
-        { status: 404 },
-      );
-    }
-
-    await userRef.update({
-      ...parsedData.data,
-      updatedAt: FieldValue.serverTimestamp(),
+    const updated = await prisma.user.upsert({
+      where: { uid: session.uid },
+      update: {
+        ...parsedData.data,
+      },
+      create: {
+        uid: session.uid,
+        email: session.email ?? `${session.uid}@codearena.local`,
+        ...parsedData.data,
+      },
     });
-    const updatedSnapshot = await userRef.get();
 
     return NextResponse.json(
       {
         success: true,
         message: "User updated successfully",
-        user: { uid: updatedSnapshot.id, ...updatedSnapshot.data() },
+        user: { ...updated },
       },
       { status: 200 },
     );
   } catch (error) {
     console.error(
       "Something went wrong while updating user:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to update user information" },

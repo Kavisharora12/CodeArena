@@ -1,76 +1,86 @@
 import { NextRequest, NextResponse } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
 
-import { adminFirestore, firebaseAdminAuth } from "@/lib/firebaseAdmin";
+import { cognitoSignUp } from "@/lib/cognito";
+import { prisma } from "@/lib/prisma";
 import { signUpValidation } from "@/schemas/signUpSchema";
 
 export async function POST(req: NextRequest) {
   try {
-    const authorization = req.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : null;
-
-    if (!idToken) {
-      return NextResponse.json(
-        { success: false, message: "Firebase authentication is required." },
-        { status: 401 },
-      );
-    }
-
-    const decodedToken = await firebaseAdminAuth.verifyIdToken(idToken);
     const body = await req.json();
-    const parsedData = signUpValidation.pick({ username: true }).safeParse(body);
+    const parsedData = signUpValidation.safeParse(body);
 
     if (!parsedData.success) {
       return NextResponse.json(
-        { success: false, message: parsedData.error.issues[0].message },
+        { success: false, message: parsedData.error.issues[0]?.message ?? "Invalid signup data." },
         { status: 400 },
       );
     }
 
-    const userRef = adminFirestore.collection("users").doc(decodedToken.uid);
-    const userSnapshot = await userRef.get();
+    const { email, password, username } = parsedData.data;
 
-    await userRef.set(
-      {
-        uid: decodedToken.uid,
-        email: decodedToken.email,
-        username: parsedData.data.username,
-        avatar: decodedToken.picture ?? "",
-        userType: userSnapshot.exists ? userSnapshot.get("userType") : "user",
-        bio: userSnapshot.exists ? userSnapshot.get("bio") ?? "" : "",
-        country: userSnapshot.exists ? userSnapshot.get("country") ?? "" : "",
-        university: userSnapshot.exists ? userSnapshot.get("university") ?? "" : "",
-        github: userSnapshot.exists ? userSnapshot.get("github") ?? "" : "",
-        linkdin: userSnapshot.exists ? userSnapshot.get("linkdin") ?? "" : "",
-        skills: userSnapshot.exists ? userSnapshot.get("skills") ?? [] : [],
-        solutions: userSnapshot.exists ? userSnapshot.get("solutions") ?? [] : [],
-        submissions: userSnapshot.exists ? userSnapshot.get("submissions") ?? [] : [],
-        solvedQuestions: userSnapshot.exists ? userSnapshot.get("solvedQuestions") ?? [] : [],
-        solvedProblems: userSnapshot.exists ? userSnapshot.get("solvedProblems") ?? 0 : 0,
-        updatedAt: FieldValue.serverTimestamp(),
-        ...(userSnapshot.exists ? {} : { createdAt: FieldValue.serverTimestamp() }),
+    // Check if username or email is already registered in PostgreSQL
+    const existingUser = await prisma.user.findFirst({
+      where: {
+        OR: [{ username }, { email }],
       },
-      { merge: true },
-    );
+    });
+    if (existingUser) {
+      if (existingUser.username.toLowerCase() === username.toLowerCase()) {
+        return NextResponse.json(
+          { success: false, message: "Username is already taken." },
+          { status: 409 },
+        );
+      }
+      return NextResponse.json(
+        { success: false, message: "An account with this email already exists." },
+        { status: 409 },
+      );
+    }
+
+    // Register with Amazon Cognito
+    const cognitoResult = await cognitoSignUp(email, password, username);
+
+    // Create user in PostgreSQL
+    await prisma.user.upsert({
+      where: { uid: cognitoResult.userSub },
+      update: {
+        email,
+        username,
+        avatar: "https://avatar.iran.liara.run/public",
+      },
+      create: {
+        uid: cognitoResult.userSub,
+        email,
+        username,
+        avatar: "https://avatar.iran.liara.run/public",
+        isVerified: cognitoResult.userConfirmed,
+      },
+    });
 
     return NextResponse.json(
       {
         success: true,
-        message: "Profile created successfully. Verify your email to sign in.",
-        userId: decodedToken.uid,
+        message: "Verification code sent to your email.",
+        userId: email,
       },
       { status: 201 },
     );
-  } catch (error) {
-    console.error(
-      "Firebase profile creation failed:",
-      error instanceof Error ? error.name : "UnknownError",
-    );
-    return NextResponse.json(
-      { success: false, message: "Unable to create the account profile." },
-      { status: 500 },
-    );
+  } catch (error: any) {
+    console.error("Sign-up failed:", error);
+    let message = "Unable to create account. Please try again.";
+    let status = 500;
+
+    if (error?.name === "UsernameExistsException") {
+      message = "An account with this email already exists.";
+      status = 409;
+    } else if (error?.name === "InvalidPasswordException") {
+      message = error.message || "Password does not meet requirements.";
+      status = 400;
+    } else if (error?.name === "InvalidParameterException") {
+      message = error.message || "Invalid email or password.";
+      status = 400;
+    }
+
+    return NextResponse.json({ success: false, message }, { status });
   }
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession, isContestManager, isFirebaseAdmin } from "@/lib/firebaseSession";
 import { rankContestStandings } from "@/schemas/contestSchema";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
@@ -14,32 +14,44 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   if (!firestoreDocumentId.safeParse(contestId).success) {
     return NextResponse.json({ success: false, message: "Invalid contest ID." }, { status: 400 });
   }
-  const contestRef = adminFirestore.collection("contests").doc(contestId);
-  const contest = await contestRef.get();
-  if (!contest.exists) {
+
+  const contest = await prisma.contest.findUnique({
+    where: { id: contestId },
+  });
+  if (!contest) {
     return NextResponse.json({ success: false, message: "Contest not found." }, { status: 404 });
   }
+
   const session = await getFirebaseSession(request);
   const manager = session?.uid && (await isContestManager(session.uid))
-    ? session.uid === contest.get("ownerUid") || (await isFirebaseAdmin(session.uid))
+    ? session.uid === contest.ownerUid || (await isFirebaseAdmin(session.uid))
     : false;
-  if (contest.get("status") !== "published" && !manager) {
+
+  if (contest.status !== "published" && !manager) {
     return NextResponse.json({ success: false, message: "Contest not found." }, { status: 404 });
   }
-  const participants = await contestRef.collection("participants").limit(500).get();
+
+  const participants = await prisma.contestParticipant.findMany({
+    where: { contestId },
+    take: 500,
+    include: {
+      user: {
+        select: {
+          username: true,
+        },
+      },
+    },
+  });
+
   const standings = rankContestStandings(
-    participants.docs.map((participant) => {
-      const data = participant.data();
-      return {
-        uid: participant.id,
-        username: String(data.username ?? "CodeArena user"),
-        score: Number(data.score ?? 0),
-        solvedCount: Array.isArray(data.solvedProblemIds) ? data.solvedProblemIds.length : 0,
-        joinedAt: String(data.joinedAt ?? ""),
-        scoreAchievedAt:
-          typeof data.scoreAchievedAt === "string" ? data.scoreAchievedAt : null,
-      };
-    }),
+    participants.map((participant) => ({
+      uid: participant.userId,
+      username: participant.user?.username ?? "CodeArena user",
+      score: participant.score,
+      solvedCount: participant.solvedProblemIds.length,
+      joinedAt: participant.joinedAt.toISOString(),
+      scoreAchievedAt: participant.scoreAchievedAt ? participant.scoreAchievedAt.toISOString() : null,
+    })),
   ).map((standing) => ({
     rank: standing.rank,
     username: standing.username,
@@ -48,5 +60,6 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
     joinedAt: standing.joinedAt,
     scoreAchievedAt: standing.scoreAchievedAt,
   }));
+
   return NextResponse.json({ success: true, leaderboard: standings });
 }

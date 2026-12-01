@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 
 export async function POST(req: NextRequest) {
@@ -13,31 +13,22 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const snapshot = await adminFirestore
-      .collection("submissions")
-      .where("userId", "==", session.uid)
-      .get();
-    const sortedSnapshots = [...snapshot.docs].sort((left, right) =>
-      String(right.get("createdAt")).localeCompare(String(left.get("createdAt"))),
-    );
-    const submissions = await Promise.all(
-      sortedSnapshots.map(async (submissionSnapshot) => {
-        const submission = submissionSnapshot.data();
-        const problemId =
-          typeof submission.problemId === "string" ? submission.problemId : "";
-        const problemSnapshot = problemId
-          ? await adminFirestore.collection("problems").doc(problemId).get()
-          : null;
+    const rawSubmissions = await prisma.submission.findMany({
+      where: { userId: session.uid },
+      orderBy: { createdAt: "desc" },
+      include: {
+        problem: true,
+      },
+    });
 
-        return {
-          _id: submissionSnapshot.id,
-          ...submission,
-          problemId: problemSnapshot?.exists
-            ? { _id: problemSnapshot.id, ...problemSnapshot.data() }
-            : problemId,
-        };
-      }),
-    );
+    const submissions = rawSubmissions.map((submission) => ({
+      _id: submission.id,
+      ...submission,
+      problemId: submission.problem
+        ? { _id: submission.problem.id, ...submission.problem }
+        : submission.problemId,
+    }));
+
     return NextResponse.json(
       {
         success: true,
@@ -49,7 +40,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error(
       "Something went wrong while fetching submissions:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to fetch submissions" },

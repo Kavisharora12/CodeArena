@@ -2,93 +2,172 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { sendPasswordResetEmail } from "firebase/auth";
-import { zodResolver } from "@hookform/resolvers/zod";
+import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
-import { useForm } from "react-hook-form";
-import { z } from "zod";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { emailValidation } from "@/schemas/forgetPasswordSchema";
-import { firebaseAuth } from "@/lib/firebase";
 
 export default function ForgotPasswordPage() {
-  const [isSending, setIsSending] = useState(false);
-  const form = useForm<z.infer<typeof emailValidation>>({
-    resolver: zodResolver(emailValidation),
-    defaultValues: { email: "" },
-  });
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [step, setStep] = useState<"request" | "confirm">("request");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const router = useRouter();
 
-  const onSubmit = async ({ email }: z.infer<typeof emailValidation>) => {
-    setIsSending(true);
+  const handleRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) {
+      toast.error("Please enter your email address.");
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
-      await sendPasswordResetEmail(firebaseAuth, email);
-      toast.success("If an account exists for that email, a reset link has been sent.");
-      form.reset();
-    } catch (error) {
-      if (
-        error &&
-        typeof error === "object" &&
-        "code" in error &&
-        error.code === "auth/invalid-email"
-      ) {
-        toast.error("Enter a valid email address.");
-      } else {
-        console.error("Firebase password reset request failed:", error);
-        toast.error("Unable to send a password reset email. Please try again.");
+      const res = await fetch("/api/auth/forget-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        toast.error(data?.message || "Unable to send reset code.");
+        return;
       }
+
+      toast.success("Password reset code sent to your email.");
+      setStep("confirm");
+    } catch {
+      toast.error("Unable to send reset code. Please try again.");
     } finally {
-      setIsSending(false);
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!code.trim() || !newPassword) {
+      toast.error("Please fill in both the verification code and your new password.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      toast.error("New password must be at least 8 characters.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/forget-password", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          code: code.trim(),
+          newPassword,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        toast.error(data?.message || "Failed to reset password.");
+        return;
+      }
+
+      toast.success("Password reset successfully! You can now sign in.");
+      router.replace("/sign-in");
+    } catch {
+      toast.error("Failed to reset password. Please try again.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   return (
     <main className="flex min-h-[calc(100vh-4rem)] items-center justify-center px-4 py-10">
       <section className="w-full max-w-lg rounded-2xl border bg-card p-8">
-        <div className="mx-auto w-fit rounded-md bg-black px-2 py-1">
-          <img
-            src="/codearena-wordmark.png"
-            alt="CodeArena — Compete. Code. Conquer."
-            className="h-16 w-64 object-contain"
-          />
+        <div className="mx-auto w-fit py-1">
+          <img src="/codearena-wordmark.png" alt="CodeArena — Compete. Code. Conquer." className="h-14 w-auto object-contain" />
         </div>
         <h1 className="mt-8 text-3xl font-semibold">Reset your password</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          We&apos;ll email you a secure link to choose a new password.
-        </p>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="mt-8 space-y-6">
-            <FormField
-              name="email"
-              control={form.control}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Email</FormLabel>
-                  <FormControl>
-                    <Input type="email" autoComplete="email" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <Button type="submit" className="w-full" disabled={isSending}>
-              {isSending && <Loader2 className="size-5 animate-spin" />}
-              Send reset link
-            </Button>
-          </form>
-        </Form>
+
+        {step === "request" ? (
+          <>
+            <p className="mt-3 text-muted-foreground">
+              Enter your email address to receive a verification code.
+            </p>
+            <form onSubmit={handleRequest} className="mt-6 flex flex-col gap-4">
+              <div>
+                <label className="text-sm font-medium mb-1.5 block">Email</label>
+                <Input
+                  type="email"
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <Button type="submit" disabled={isSubmitting || !email.trim()}>
+                {isSubmitting && <Loader2 className="mr-2 size-5 animate-spin" />}
+                Send Reset Code
+              </Button>
+            </form>
+          </>
+        ) : (
+          <>
+            <p className="mt-3 text-muted-foreground">
+              Enter the reset code sent to{" "}
+              <span className="font-semibold text-foreground">{email}</span> and your new password.
+            </p>
+            <form onSubmit={handleConfirm} className="mt-6 flex flex-col gap-4">
+              <div>
+                <label className="text-sm font-medium mb-1.5 block">
+                  Verification Code
+                </label>
+                <Input
+                  type="text"
+                  placeholder="e.g. 123456"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  className="font-mono text-center tracking-widest"
+                  required
+                />
+              </div>
+              <div>
+                <label className="text-sm font-medium mb-1.5 block">
+                  New Password
+                </label>
+                <Input
+                  type="password"
+                  placeholder="At least 8 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                  minLength={8}
+                />
+              </div>
+              <Button
+                type="submit"
+                disabled={isSubmitting || !code.trim() || !newPassword}
+              >
+                {isSubmitting && <Loader2 className="mr-2 size-5 animate-spin" />}
+                Reset Password
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setStep("request")}
+              >
+                Back
+              </Button>
+            </form>
+          </>
+        )}
+
         <p className="mt-6 text-sm text-muted-foreground">
-          Remembered it?{" "}
+          Remember your password?{" "}
           <Link href="/sign-in" className="font-semibold text-foreground underline">
             Sign in
           </Link>

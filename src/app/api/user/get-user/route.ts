@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 
 export async function GET(req: NextRequest) {
@@ -13,43 +13,46 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const userSnapshot = await adminFirestore
-      .collection("users")
-      .doc(session.uid)
-      .get();
-    if (!userSnapshot.exists) {
-      return NextResponse.json(
-        { success: false, message: "User not found" },
-        { status: 404 },
-      );
+    let user = await prisma.user.findUnique({
+      where: { uid: session.uid },
+      include: {
+        solvedQuestions: {
+          include: {
+            problem: true,
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      user = await prisma.user.create({
+        data: {
+          uid: session.uid,
+          username: session.email?.split("@")[0] ?? "CodeArena user",
+          email: session.email ?? `${session.uid}@codearena.local`,
+        },
+        include: {
+          solvedQuestions: {
+            include: {
+              problem: true,
+            },
+          },
+        },
+      });
     }
 
-    const user = userSnapshot.data() ?? {};
-    const solvedQuestionIds = Array.isArray(user.solvedQuestions)
-      ? user.solvedQuestions.filter(
-          (problemId): problemId is string => typeof problemId === "string",
-        )
-      : [];
-    const solvedQuestions = await Promise.all(
-      solvedQuestionIds.map(async (problemId) => {
-        const problemSnapshot = await adminFirestore
-          .collection("problems")
-          .doc(problemId)
-          .get();
-        return problemSnapshot.exists
-          ? { _id: problemSnapshot.id, ...problemSnapshot.data() }
-          : null;
-      }),
-    );
+    const solvedQuestions = user.solvedQuestions.map((sq) => ({
+      _id: sq.problem.id,
+      ...sq.problem,
+    }));
 
     return NextResponse.json(
       {
         success: true,
         message: "User found successfully",
         user: {
-          uid: userSnapshot.id,
           ...user,
-          solvedQuestions: solvedQuestions.filter((problem) => problem !== null),
+          solvedQuestions,
         },
       },
       { status: 200 },
@@ -57,7 +60,7 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     console.error(
       "Something went wrong while fetching user info:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to fetch user information" },

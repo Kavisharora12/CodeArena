@@ -1,12 +1,6 @@
-import { FieldPath, FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
-import {
-  getDiscussionAuthors,
-  makeSearchTerms,
-  serializeDiscussion,
-} from "@/lib/discussions";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 import type { IDiscussion } from "@/models/Discussion";
 import { discussionContentSchema } from "@/schemas/discussionSchema";
@@ -28,7 +22,9 @@ export async function GET(
 
   const queryParams = request.nextUrl.searchParams;
   const sort = queryParams.get("sort") ?? "newest";
-  const search = (queryParams.get("q") ?? "").trim().toLocaleLowerCase();
+  const search = (queryParams.get("q") ?? "").trim();
+  const cursor = queryParams.get("cursor");
+
   if (!["newest", "upvoted", "discussed"].includes(sort)) {
     return NextResponse.json(
       { success: false, message: "Invalid discussion sort order." },
@@ -43,125 +39,79 @@ export async function GET(
   }
 
   try {
-    const discussions = adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .collection("discussions");
-    const orderField =
-      sort === "upvoted" ? "votesCount" : sort === "discussed" ? "commentsCount" : "createdAt";
-    const queryTerms = search ? makeSearchTerms(search, "").slice(0, 10) : [];
-
-    if (search && !queryTerms.length) {
-      return NextResponse.json({
-        success: true,
-        message: "No matching discussions.",
-        discussions: [],
-        nextCursor: null,
-        hasMore: false,
-      });
-    }
-
-    const buildQuery = () => {
-      if (search && queryTerms.length) {
-        return discussions
-          .where("searchTerms", "array-contains-any", queryTerms)
-          .orderBy(orderField, "desc")
-          .orderBy(FieldPath.documentId(), "desc");
-      }
-
-      return discussions.orderBy("createdAt", "desc").orderBy(FieldPath.documentId(), "desc");
-    };
-
-    let query = buildQuery();
-    const cursor = queryParams.get("cursor");
-    if (cursor) {
-      if (!firestoreDocumentId.safeParse(cursor).success) {
-        return NextResponse.json(
-          { success: false, message: "Invalid discussion pagination cursor." },
-          { status: 400 },
-        );
-      }
-      const cursorSnapshot = await discussions.doc(cursor).get();
-      if (!cursorSnapshot.exists) {
-        return NextResponse.json(
-          { success: false, message: "Discussion pagination cursor was not found." },
-          { status: 400 },
-        );
-      }
-      query = query.startAfter(cursorSnapshot);
-    }
-
-    let snapshot;
-    try {
-      snapshot = await query.limit(pageSize + 1).get();
-    } catch (queryError) {
-      const message = queryError instanceof Error ? queryError.message : "";
-      if (message.includes("requires an index") || message.includes("index") || message.includes("FAILED_PRECONDITION")) {
-        const fallbackQuery = discussions.orderBy("createdAt", "desc").orderBy(FieldPath.documentId(), "desc");
-        const fallbackCursor = queryParams.get("cursor");
-        if (fallbackCursor) {
-          const fallbackSnapshot = await discussions.doc(fallbackCursor).get();
-          if (fallbackSnapshot.exists) {
-            snapshot = await fallbackQuery.startAfter(fallbackSnapshot).limit(pageSize + 1).get();
-          } else {
-            snapshot = await fallbackQuery.limit(pageSize + 1).get();
-          }
-        } else {
-          snapshot = await fallbackQuery.limit(pageSize + 1).get();
-        }
-      } else {
-        throw queryError;
-      }
-    }
-
-    let pageDocs = snapshot.docs.slice(0, pageSize);
-    pageDocs = pageDocs.filter((post) => !post.get("isDeleted"));
-
-    if (search && queryTerms.length) {
-      pageDocs = pageDocs.filter((post) => {
-        const combined = `${post.get("title") ?? ""} ${post.get("content") ?? ""}`.toLowerCase();
-        return queryTerms.some((term) => combined.includes(term));
-      });
-    }
-
-    if (sort === "upvoted") {
-      pageDocs = [...pageDocs].sort((a, b) => Number(b.get("votesCount") ?? 0) - Number(a.get("votesCount") ?? 0));
-    }
-    if (sort === "discussed") {
-      pageDocs = [...pageDocs].sort((a, b) => Number(b.get("commentsCount") ?? 0) - Number(a.get("commentsCount") ?? 0));
-    }
-
-    const authors = await getDiscussionAuthors(
-      pageDocs.map((post) => post.get("authorUid") as string),
-    );
     const session = await getFirebaseSession(request);
-    const voteSnapshots = session?.uid
-      ? await adminFirestore.getAll(
-          ...pageDocs.map((post) =>
-            post.ref.collection("votes").doc(session.uid),
-          ),
-        )
-      : [];
-    const votesByPost = new Map(
-      voteSnapshots.map((vote) => [vote.ref.parent.parent?.id ?? "", vote.exists]),
-    );
 
-    const results = pageDocs.map((post) =>
-      serializeDiscussion(
-        post,
-        authors.get(post.get("authorUid") as string) ?? null,
-        votesByPost.get(post.id) ?? false,
-      ) as IDiscussion,
-    );
+    const orderBy =
+      sort === "upvoted"
+        ? { votesCount: "desc" as const }
+        : sort === "discussed"
+          ? { commentsCount: "desc" as const }
+          : { createdAt: "desc" as const };
 
-    const nextCursor = snapshot.docs.length > pageSize ? snapshot.docs[pageSize - 1]?.id ?? null : null;
+    const items = await prisma.discussion.findMany({
+      where: {
+        problemId,
+        isDeleted: false,
+        ...(search
+          ? {
+              OR: [
+                { title: { contains: search, mode: "insensitive" } },
+                { content: { contains: search, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      },
+      orderBy,
+      take: pageSize + 1,
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      include: {
+        author: {
+          select: {
+            uid: true,
+            username: true,
+            avatar: true,
+          },
+        },
+        votes: session?.uid
+          ? {
+              where: { userId: session.uid },
+            }
+          : false,
+      },
+    });
+
+    const hasMore = items.length > pageSize;
+    const pageItems = hasMore ? items.slice(0, pageSize) : items;
+    const nextCursor = hasMore ? pageItems[pageItems.length - 1]?.id ?? null : null;
+
+    const discussions: IDiscussion[] = pageItems.map((item) => ({
+      _id: item.id,
+      problemId: item.problemId,
+      authorUid: item.authorUid,
+      author: item.author
+        ? {
+            uid: item.author.uid,
+            username: item.author.username,
+            avatar: item.author.avatar,
+          }
+        : null,
+      title: item.title,
+      content: item.content,
+      tags: item.tags,
+      votesCount: item.votesCount,
+      commentsCount: item.commentsCount,
+      hasVoted: Boolean(item.votes && item.votes.length > 0),
+      isDeleted: item.isDeleted,
+      createdAt: item.createdAt.toISOString(),
+      updatedAt: item.updatedAt.toISOString(),
+    }));
 
     return NextResponse.json({
       success: true,
       message: "Discussions fetched successfully.",
-      discussions: results,
+      discussions,
       nextCursor,
-      hasMore: snapshot.docs.length > pageSize,
+      hasMore,
     });
   } catch (error) {
     console.error(
@@ -205,55 +155,71 @@ export async function POST(
     }
 
     const { title, content, tags } = parsed.data;
-    const problemRef = adminFirestore.collection("problems").doc(problemId);
-    const userRef = adminFirestore.collection("users").doc(session.uid);
-    const discussionRef = problemRef.collection("discussions").doc();
-    const now = FieldValue.serverTimestamp();
-    let author: { uid: string; username: string; avatar: string } | null = null;
 
-    await adminFirestore.runTransaction(async (transaction) => {
-      const [problem, user] = await Promise.all([
-        transaction.get(problemRef),
-        transaction.get(userRef),
-      ]);
-      if (!problem.exists) throw new Error("PROBLEM_NOT_FOUND");
-      if (!user.exists) throw new Error("USER_NOT_FOUND");
+    const problem = await prisma.problem.findUnique({
+      where: { id: problemId },
+    });
+    if (!problem) {
+      return NextResponse.json(
+        { success: false, message: "Problem not found." },
+        { status: 404 },
+      );
+    }
 
-      author = {
-        uid: session.uid,
-        username: user.get("username") ?? "CodeArena user",
-        avatar: user.get("avatar") ?? "",
-      };
-      transaction.create(discussionRef, {
+    let user = await prisma.user.findUnique({
+      where: { uid: session.uid },
+    });
+
+    if (!user) {
+      user = await prisma.user.create({
+        data: {
+          uid: session.uid,
+          username: session.email?.split("@")[0] ?? "CodeArena user",
+          email: session.email ?? `${session.uid}@codearena.local`,
+        },
+      });
+    }
+
+    const discussion = await prisma.discussion.create({
+      data: {
         problemId,
         authorUid: session.uid,
         title,
         content,
         tags: Array.from(new Set(tags)),
-        searchTerms: makeSearchTerms(title, content),
-        votesCount: 0,
-        commentsCount: 0,
-        isDeleted: false,
-        createdAt: now,
-        updatedAt: now,
-      });
+      },
+      include: {
+        author: {
+          select: {
+            uid: true,
+            username: true,
+            avatar: true,
+          },
+        },
+      },
     });
 
-    const timestamp = new Date().toISOString();
     const responseDiscussion: IDiscussion = {
-      _id: discussionRef.id,
-      problemId,
-      authorUid: session.uid,
-      author,
-      title,
-      content,
-      tags: Array.from(new Set(tags)),
-      votesCount: 0,
-      commentsCount: 0,
+      _id: discussion.id,
+      problemId: discussion.problemId,
+      authorUid: discussion.authorUid,
+      author: discussion.author
+        ? {
+            uid: discussion.author.uid,
+            username: discussion.author.username,
+            avatar: discussion.author.avatar,
+          }
+        : null,
+      title: discussion.title,
+      content: discussion.content,
+      tags: discussion.tags,
+      votesCount: discussion.votesCount,
+      commentsCount: discussion.commentsCount,
       hasVoted: false,
-      createdAt: timestamp,
-      updatedAt: timestamp,
+      createdAt: discussion.createdAt.toISOString(),
+      updatedAt: discussion.updatedAt.toISOString(),
     };
+
     return NextResponse.json(
       {
         success: true,
@@ -269,21 +235,9 @@ export async function POST(
         { status: 400 },
       );
     }
-    if (error instanceof Error && error.message === "PROBLEM_NOT_FOUND") {
-      return NextResponse.json(
-        { success: false, message: "Problem not found." },
-        { status: 404 },
-      );
-    }
-    if (error instanceof Error && error.message === "USER_NOT_FOUND") {
-      return NextResponse.json(
-        { success: false, message: "Your CodeArena profile was not found." },
-        { status: 404 },
-      );
-    }
     console.error(
       "Unable to create problem discussion:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to create the discussion. Please try again." },

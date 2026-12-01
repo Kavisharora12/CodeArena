@@ -1,7 +1,6 @@
-import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 import { solutionUpdateValidation } from "@/schemas/solutiionSchema";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
@@ -42,23 +41,34 @@ export async function PUT(
   }
 
   try {
-    const solutionRef = adminFirestore.collection("solutions").doc(solutionId);
-    const userRef = adminFirestore.collection("users").doc(session.uid);
-    await adminFirestore.runTransaction(async (transaction) => {
-      const [solutionSnapshot, userSnapshot] = await Promise.all([
-        transaction.get(solutionRef),
-        transaction.get(userRef),
-      ]);
-      if (!solutionSnapshot.exists) throw new Error("SOLUTION_NOT_FOUND");
+    const existing = await prisma.solution.findUnique({
+      where: { id: solutionId },
+    });
+    if (!existing) {
+      return NextResponse.json({ success: false, message: "Solution not found." }, { status: 404 });
+    }
 
-      const existing = solutionSnapshot.data()!;
-      const isOfficial = parsed.data.isOfficial ?? existing.isOfficial === true;
-      if (!canManageSolution(session.uid, userSnapshot.get("userType"), existing.userId, existing.isOfficial === true || isOfficial)) {
-        if (existing.isOfficial === true || isOfficial) throw new Error("ADMIN_REQUIRED");
-        throw new Error("FORBIDDEN");
+    const user = await prisma.user.findUnique({
+      where: { uid: session.uid },
+    });
+
+    const isOfficial = parsed.data.isOfficial ?? existing.isOfficial;
+    if (!canManageSolution(session.uid, user?.userType, existing.userId, existing.isOfficial || isOfficial)) {
+      if (existing.isOfficial || isOfficial) {
+        return NextResponse.json(
+          { success: false, message: "Only admins can publish or manage official solutions." },
+          { status: 403 },
+        );
       }
+      return NextResponse.json(
+        { success: false, message: "You can only edit your own community solutions." },
+        { status: 403 },
+      );
+    }
 
-      transaction.update(solutionRef, {
+    await prisma.solution.update({
+      where: { id: solutionId },
+      data: {
         title: parsed.data.title,
         language: parsed.data.language,
         tags: parsed.data.tags,
@@ -66,8 +76,7 @@ export async function PUT(
         code: parsed.data.sourceCode,
         sourceCode: parsed.data.sourceCode,
         isOfficial,
-        updatedAt: new Date().toISOString(),
-      });
+      },
     });
 
     return NextResponse.json(
@@ -75,22 +84,7 @@ export async function PUT(
       { status: 200 },
     );
   } catch (error) {
-    if (error instanceof Error && error.message === "SOLUTION_NOT_FOUND") {
-      return NextResponse.json({ success: false, message: "Solution not found." }, { status: 404 });
-    }
-    if (error instanceof Error && error.message === "ADMIN_REQUIRED") {
-      return NextResponse.json(
-        { success: false, message: "Only admins can publish or manage official solutions." },
-        { status: 403 },
-      );
-    }
-    if (error instanceof Error && error.message === "FORBIDDEN") {
-      return NextResponse.json(
-        { success: false, message: "You can only edit your own community solutions." },
-        { status: 403 },
-      );
-    }
-    console.error("Unable to update solution:", error instanceof Error ? error.name : "UnknownError");
+    console.error("Unable to update solution:", error instanceof Error ? error.message : "UnknownError");
     return NextResponse.json(
       { success: false, message: "Unable to update the solution." },
       { status: 500 },
@@ -113,59 +107,37 @@ export async function DELETE(
   }
 
   try {
-    const solutionRef = adminFirestore.collection("solutions").doc(solutionId);
-    const userRef = adminFirestore.collection("users").doc(session.uid);
-    await adminFirestore.runTransaction(async (transaction) => {
-      const [solutionSnapshot, userSnapshot] = await Promise.all([
-        transaction.get(solutionRef),
-        transaction.get(userRef),
-      ]);
-      if (!solutionSnapshot.exists) throw new Error("SOLUTION_NOT_FOUND");
-
-      const existing = solutionSnapshot.data()!;
-      if (!canManageSolution(session.uid, userSnapshot.get("userType"), existing.userId, existing.isOfficial === true)) {
-        if (existing.isOfficial === true) throw new Error("ADMIN_REQUIRED");
-        throw new Error("FORBIDDEN");
-      }
-
-      const problemRef =
-        typeof existing.problemId === "string"
-          ? adminFirestore.collection("problems").doc(existing.problemId)
-          : null;
-      const problemSnapshot = problemRef ? await transaction.get(problemRef) : null;
-      if (userSnapshot.exists) {
-        transaction.update(userRef, {
-          solutions: FieldValue.arrayRemove(solutionId),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      }
-      if (problemRef && problemSnapshot?.exists) {
-        transaction.update(problemRef, {
-          solutions: FieldValue.arrayRemove(solutionId),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      }
-      transaction.delete(solutionRef);
+    const existing = await prisma.solution.findUnique({
+      where: { id: solutionId },
     });
-
-    return NextResponse.json({ success: true, message: "Solution deleted." }, { status: 200 });
-  } catch (error) {
-    if (error instanceof Error && error.message === "SOLUTION_NOT_FOUND") {
+    if (!existing) {
       return NextResponse.json({ success: false, message: "Solution not found." }, { status: 404 });
     }
-    if (error instanceof Error && error.message === "ADMIN_REQUIRED") {
-      return NextResponse.json(
-        { success: false, message: "Only admins can manage official solutions." },
-        { status: 403 },
-      );
-    }
-    if (error instanceof Error && error.message === "FORBIDDEN") {
+
+    const user = await prisma.user.findUnique({
+      where: { uid: session.uid },
+    });
+
+    if (!canManageSolution(session.uid, user?.userType, existing.userId, existing.isOfficial)) {
+      if (existing.isOfficial) {
+        return NextResponse.json(
+          { success: false, message: "Only admins can manage official solutions." },
+          { status: 403 },
+        );
+      }
       return NextResponse.json(
         { success: false, message: "You can only delete your own community solutions." },
         { status: 403 },
       );
     }
-    console.error("Unable to delete solution:", error instanceof Error ? error.name : "UnknownError");
+
+    await prisma.solution.delete({
+      where: { id: solutionId },
+    });
+
+    return NextResponse.json({ success: true, message: "Solution deleted." }, { status: 200 });
+  } catch (error) {
+    console.error("Unable to delete solution:", error instanceof Error ? error.message : "UnknownError");
     return NextResponse.json(
       { success: false, message: "Unable to delete the solution." },
       { status: 500 },

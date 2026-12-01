@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
+import { FALLBACK_PROBLEMS } from "@/lib/fallbackProblems";
 import { getFirebaseSession, isFirebaseAdmin } from "@/lib/firebaseSession";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
 
@@ -22,41 +23,51 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const problemSnapshot = await adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .get();
-    if (!problemSnapshot.exists) {
+    const problem = await prisma.problem.findUnique({
+      where: { id: problemId },
+    });
+    if (!problem) {
       return NextResponse.json(
         { success: false, message: "Problem not found" },
         { status: 404 },
       );
     }
 
-    const data = problemSnapshot.data() ?? {};
     const session = await getFirebaseSession(req);
     const isAdmin = session?.uid ? await isFirebaseAdmin(session.uid) : false;
-    const responseProblem = { ...data };
-    if (!isAdmin) delete responseProblem.testCases;
+    const { testCases, ...publicData } = problem;
+    const responseProblem = isAdmin ? problem : publicData;
+
     return NextResponse.json(
       {
         success: true,
         message: "Problem found successfully",
         problem: {
-          _id: problemSnapshot.id,
+          _id: problem.id,
           ...responseProblem,
         },
       },
       { status: 200 },
     );
   } catch (error) {
-    console.error(
-      "Something went wrong while fetching the problem:",
-      error instanceof Error ? error.name : "UnknownError",
+    console.warn(
+      "Database unavailable while fetching problem, checking local fallback problems:",
+      error instanceof Error ? error.message : "UnknownError",
     );
+    const fallback = FALLBACK_PROBLEMS.find((p) => p.id === problemId || p._id === problemId);
+    if (fallback) {
+      return NextResponse.json(
+        {
+          success: true,
+          message: "Loaded local starter problem",
+          problem: fallback,
+        },
+        { status: 200 },
+      );
+    }
     return NextResponse.json(
-      { success: false, message: "Unable to fetch the problem" },
-      { status: 500 },
+      { success: false, message: "Problem not found" },
+      { status: 404 },
     );
   }
 }

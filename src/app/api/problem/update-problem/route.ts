@@ -1,7 +1,6 @@
-import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession, isFirebaseAdmin } from "@/lib/firebaseSession";
 import { createProblemValidation } from "@/schemas/createProblemSchema";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
@@ -39,33 +38,42 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const problemRef = adminFirestore.collection("problems").doc(problemId);
-    const problemSnapshot = await problemRef.get();
-    if (!problemSnapshot.exists) {
+    const existing = await prisma.problem.findUnique({
+      where: { id: problemId },
+    });
+    if (!existing) {
       return NextResponse.json(
         { success: false, message: "Problem not found" },
         { status: 404 },
       );
     }
 
-    await problemRef.update({
-      ...parsedData.data,
-      updatedAt: FieldValue.serverTimestamp(),
+    const updated = await prisma.problem.update({
+      where: { id: problemId },
+      data: {
+        title: parsedData.data.title,
+        level: parsedData.data.level,
+        description: parsedData.data.description,
+        examples: parsedData.data.examples,
+        constraints: parsedData.data.constraints,
+        testCases: parsedData.data.testCases ?? [],
+        topics: parsedData.data.topics,
+        companies: parsedData.data.companies ?? null,
+      },
     });
-    const updatedSnapshot = await problemRef.get();
 
     return NextResponse.json(
       {
         success: true,
         message: "Problem updated successfully",
-        problem: { _id: updatedSnapshot.id, ...updatedSnapshot.data() },
+        problem: { _id: updated.id, ...updated },
       },
       { status: 200 },
     );
   } catch (error) {
     console.error(
       "Something went wrong while updating problem:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to update the problem" },

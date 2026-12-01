@@ -2,59 +2,74 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { sendEmailVerification } from "firebase/auth";
+import { useParams, useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { firebaseAuth } from "@/lib/firebase";
+import { Input } from "@/components/ui/input";
 
 export default function VerifyAccountPage() {
   const [mounted, setMounted] = useState(false);
-  const [isChecking, setIsChecking] = useState(false);
+  const [code, setCode] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const router = useRouter();
+  const params = useParams();
+
+  const emailParam = params?.userId as string | undefined;
+  const email = emailParam ? decodeURIComponent(emailParam) : "";
 
   useEffect(() => setMounted(true), []);
 
-  const checkVerification = async () => {
-    const user = firebaseAuth.currentUser;
-    if (!user) {
-      toast.error("Sign in to the account you just created, then check verification.");
+  const handleVerify = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!code.trim()) {
+      toast.error("Please enter the verification code sent to your email.");
       return;
     }
 
-    setIsChecking(true);
+    setIsVerifying(true);
     try {
-      await user.reload();
-      if (firebaseAuth.currentUser?.emailVerified) {
-        toast.success("Email verified. You can sign in now.");
-        await firebaseAuth.signOut();
-        router.replace("/sign-in");
-      } else {
-        toast.error("Your email is not verified yet. Check your inbox.");
+      const res = await fetch("/api/auth/verify-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code: code.trim() }),
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast.error(data?.message || "Verification failed. Check your code.");
+        return;
       }
+
+      toast.success("Email verified successfully! You can now sign in.");
+      router.replace("/sign-in");
     } catch {
-      toast.error("Unable to check verification. Please try again.");
+      toast.error("Unable to verify. Please try again.");
     } finally {
-      setIsChecking(false);
+      setIsVerifying(false);
     }
   };
 
-  const resendVerification = async () => {
-    const user = firebaseAuth.currentUser;
-    if (!user) {
-      toast.error("Your signup session is unavailable. Please sign up again.");
-      return;
-    }
-
+  const handleResend = async () => {
     setIsResending(true);
     try {
-      await sendEmailVerification(user);
-      toast.success("Verification email sent.");
+      const res = await fetch("/api/auth/verify-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, resend: true }),
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast.error(data?.message || "Unable to resend code.");
+        return;
+      }
+
+      toast.success("A new verification code has been sent to your email.");
     } catch {
-      toast.error("Unable to send verification email. Please try again later.");
+      toast.error("Unable to resend verification code. Please try again.");
     } finally {
       setIsResending(false);
     }
@@ -74,23 +89,42 @@ export default function VerifyAccountPage() {
         </div>
         <h1 className="mt-8 text-3xl font-semibold">Verify your email</h1>
         <p className="mt-3 text-muted-foreground">
-          Follow the verification link sent by Firebase, then return here to
-          confirm your account.
+          Enter the verification code sent to{" "}
+          <span className="font-semibold text-foreground">{email}</span>.
         </p>
-        <div className="mt-8 flex flex-col gap-3">
-          <Button onClick={checkVerification} disabled={isChecking}>
-            {isChecking && <Loader2 className="size-5 animate-spin" />}
-            I&apos;ve verified my email
+
+        <form onSubmit={handleVerify} className="mt-6 flex flex-col gap-4">
+          <div>
+            <label className="text-sm font-medium mb-1.5 block">
+              Verification Code
+            </label>
+            <Input
+              type="text"
+              placeholder="e.g. 123456"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              className="text-center text-lg tracking-widest font-mono"
+              autoFocus
+              maxLength={8}
+            />
+          </div>
+
+          <Button type="submit" disabled={isVerifying || !code.trim()}>
+            {isVerifying && <Loader2 className="mr-2 size-5 animate-spin" />}
+            Confirm Code
           </Button>
+
           <Button
+            type="button"
             variant="outline"
-            onClick={resendVerification}
+            onClick={handleResend}
             disabled={isResending}
           >
-            {isResending && <Loader2 className="size-5 animate-spin" />}
-            Resend verification email
+            {isResending && <Loader2 className="mr-2 size-5 animate-spin" />}
+            Resend verification code
           </Button>
-        </div>
+        </form>
+
         <p className="mt-6 text-sm text-muted-foreground">
           Need to start over?{" "}
           <Link href="/sign-up" className="font-semibold text-foreground underline">

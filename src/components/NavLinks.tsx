@@ -21,7 +21,6 @@ export default function NavLinks({
     { href: "/problems", label: "Problems" },
     { href: "/solution", label: "Discuss" },
     { href: "/about", label: "Explore" },
-    { href: "/store", label: "Store" },
     { href: "/contests", label: "Contests" },
     ...(session?.user.userType === "admin"
       ? [{ href: "/add-problem", label: "Add Problem" }]
@@ -33,9 +32,7 @@ export default function NavLinks({
       aria-label="Main navigation"
       className={cn(
         "flex",
-        onNavigate
-          ? "flex-col gap-1"
-          : "items-center gap-1",
+        onNavigate ? "flex-col gap-1" : "items-center gap-1.5",
         className,
       )}
     >
@@ -49,11 +46,11 @@ export default function NavLinks({
             aria-current={isActive ? "page" : undefined}
             onClick={onNavigate}
             className={cn(
-              "rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "rounded-full px-4 py-1.5 text-sm font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5c77db]",
               isActive
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground",
-              onNavigate && "w-full",
+                ? "bg-[#5c77db]/15 text-[#ac84eb] font-semibold border border-[#5c77db]/35 shadow-[0_0_14px_rgba(92,119,219,0.2)]"
+                : "text-muted-foreground hover:text-foreground hover:bg-secondary/70",
+              onNavigate && "w-full rounded-lg",
             )}
           >
             {label}

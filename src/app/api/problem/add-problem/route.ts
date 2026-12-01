@@ -1,8 +1,6 @@
-import { randomBytes } from "node:crypto";
-import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession, isFirebaseAdmin } from "@/lib/firebaseSession";
 import { createProblemValidation } from "@/schemas/createProblemSchema";
 
@@ -31,40 +29,43 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const problems = adminFirestore.collection("problems");
-    const existing = await problems
-      .where("title", "==", parsedData.data.title)
-      .limit(1)
-      .get();
-    if (!existing.empty) {
+    const existing = await prisma.problem.findFirst({
+      where: {
+        OR: [
+          { title: parsedData.data.title },
+          { title: { endsWith: parsedData.data.title } },
+        ],
+      },
+    });
+    if (existing) {
       return NextResponse.json(
         { success: false, message: "A problem already exists with this title" },
         { status: 409 },
       );
     }
 
-    const countSnapshot = await problems.count().get();
-    const problemId = randomBytes(12).toString("hex");
-    const newProblem = {
-      ...parsedData.data,
-      title: `${countSnapshot.data().count + 1}. ${parsedData.data.title}`,
-      like: 0,
-      dislike: 0,
-      similarQuestions: [],
-      solutions: [],
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    };
-    await problems.doc(problemId).create(newProblem);
+    const count = await prisma.problem.count();
+    const createdProblem = await prisma.problem.create({
+      data: {
+        title: `${count + 1}. ${parsedData.data.title}`,
+        level: parsedData.data.level,
+        description: parsedData.data.description,
+        examples: parsedData.data.examples,
+        constraints: parsedData.data.constraints,
+        testCases: parsedData.data.testCases ?? [],
+        topics: parsedData.data.topics,
+        companies: parsedData.data.companies ?? null,
+      },
+    });
 
     return NextResponse.json(
-      { success: true, message: "Problem is added", problemId },
+      { success: true, message: "Problem is added", problemId: createdProblem.id },
       { status: 201 },
     );
   } catch (error) {
     console.error(
       "Something went wrong while adding problem:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to add the problem" },

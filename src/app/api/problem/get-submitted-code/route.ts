@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
 
@@ -22,24 +22,30 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const problem = await adminFirestore.collection("problems").doc(problemId).get();
-    if (!problem.exists) {
+    const problem = await prisma.problem.findUnique({
+      where: { id: problemId },
+    });
+    if (!problem) {
       return NextResponse.json(
         { success: false, message: "Problem not found" },
         { status: 404 },
       );
     }
 
-    const submissions = await adminFirestore
-      .collection("submissions")
-      .where("userId", "==", session.uid)
-      .get();
-    const submittedCodes = submissions.docs
-      .filter((submission) => submission.get("problemId") === problemId)
-      .sort((left, right) =>
-        String(right.get("createdAt")).localeCompare(String(left.get("createdAt"))),
-      )
-      .map((submission) => ({ _id: submission.id, ...submission.data() }));
+    const submissions = await prisma.submission.findMany({
+      where: {
+        userId: session.uid,
+        problemId: problemId,
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
+
+    const submittedCodes = submissions.map((submission) => ({
+      _id: submission.id,
+      ...submission,
+    }));
 
     return NextResponse.json({
       success: true,
@@ -49,7 +55,7 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     console.error(
       "Something went wrong while fetching submissions for this problem:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to fetch submissions for this problem" },

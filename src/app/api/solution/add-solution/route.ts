@@ -1,7 +1,6 @@
-import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 import { solutionValidation } from "@/schemas/solutiionSchema";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
@@ -37,46 +36,48 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const userRef = adminFirestore.collection("users").doc(session.uid);
-    const problemRef = adminFirestore.collection("problems").doc(problemId);
-    const solutionRef = adminFirestore.collection("solutions").doc();
+    let user = await prisma.user.findUnique({
+      where: { uid: session.uid },
+    });
+    if (!user) {
+      user = await prisma.user.create({
+        data: {
+          uid: session.uid,
+          username: session.email?.split("@")[0] ?? "CodeArena user",
+          email: session.email ?? `${session.uid}@codearena.local`,
+        },
+      });
+    }
 
-    await adminFirestore.runTransaction(async (transaction) => {
-      const [userSnapshot, problemSnapshot] = await Promise.all([
-        transaction.get(userRef),
-        transaction.get(problemRef),
-      ]);
-      if (!userSnapshot.exists) {
-        throw new Error("USER_NOT_FOUND");
-      }
-      if (!problemSnapshot.exists) {
-        throw new Error("PROBLEM_NOT_FOUND");
-      }
-      if (!canPublishOfficialSolution(userSnapshot.get("userType"), isOfficial)) {
-        throw new Error("ADMIN_REQUIRED");
-      }
+    const problem = await prisma.problem.findUnique({
+      where: { id: problemId },
+    });
+    if (!problem) {
+      return NextResponse.json(
+        { success: false, message: "Problem not found" },
+        { status: 404 },
+      );
+    }
 
-      transaction.create(solutionRef, {
+    if (!canPublishOfficialSolution(user.userType, isOfficial)) {
+      return NextResponse.json(
+        { success: false, message: "Only admins can publish official solutions." },
+        { status: 403 },
+      );
+    }
+
+    const created = await prisma.solution.create({
+      data: {
         userId: session.uid,
         problemId,
-        tags,
         title,
+        tags,
         language,
         explanation,
         code: sourceCode,
         sourceCode,
-        isOfficial,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
-      transaction.update(userRef, {
-        solutions: FieldValue.arrayUnion(solutionRef.id),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      transaction.update(problemRef, {
-        solutions: FieldValue.arrayUnion(solutionRef.id),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+        isOfficial: isOfficial ?? false,
+      },
     });
 
     return NextResponse.json(
@@ -84,7 +85,7 @@ export async function POST(req: NextRequest) {
         success: true,
         message: "Solution submitted successfully",
         solution: {
-          _id: solutionRef.id,
+          _id: created.id,
           userId: session.uid,
           problemId,
           tags,
@@ -93,32 +94,14 @@ export async function POST(req: NextRequest) {
           explanation,
           code: sourceCode,
           sourceCode,
-          isOfficial,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
+          isOfficial: created.isOfficial,
+          createdAt: created.createdAt.toISOString(),
+          updatedAt: created.updatedAt.toISOString(),
         },
       },
       { status: 201 },
     );
   } catch (error) {
-    if (error instanceof Error && error.message === "USER_NOT_FOUND") {
-      return NextResponse.json(
-        { success: false, message: "User not found" },
-        { status: 404 },
-      );
-    }
-    if (error instanceof Error && error.message === "PROBLEM_NOT_FOUND") {
-      return NextResponse.json(
-        { success: false, message: "Problem not found" },
-        { status: 404 },
-      );
-    }
-    if (error instanceof Error && error.message === "ADMIN_REQUIRED") {
-      return NextResponse.json(
-        { success: false, message: "Only admins can publish official solutions." },
-        { status: 403 },
-      );
-    }
     if (error instanceof RangeError) {
       return NextResponse.json(
         { success: false, message: error.message },
@@ -133,7 +116,7 @@ export async function POST(req: NextRequest) {
     }
     console.error(
       "Something went wrong while adding solution:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to submit the solution" },

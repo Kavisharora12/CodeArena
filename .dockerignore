@@ -5,11 +5,12 @@ coverage
 out
 build
 .env*
+env.local
 !.env.example
 !.env.production.example
-firebase-service-account.json
-**/firebase-service-account.json
 journals
 project-proposal
 *.tsbuildinfo
 npm-debug.log*
+logs
+*.tar*

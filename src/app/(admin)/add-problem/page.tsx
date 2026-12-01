@@ -95,8 +95,8 @@ export default function AddProblemPage() {
     <div className="container w-full h-[calc(100vh-3rem)] flex">
       <ScrollArea className='relative w-1/2 h-[calc(100vh-3rem)] px-4 py-2'>
         <div className="w-full border-2 py-8 px-8 rounded-2xl flex flex-col items-center relative">
-          <div className="logo">
-            <img src="/codearena-wordmark.png" alt="CodeArena — Compete. Code. Conquer." className="h-16 w-64 rounded-md bg-black px-2 py-1 object-contain" />
+          <div className="py-1">
+            <img src="/codearena-wordmark.png" alt="CodeArena — Compete. Code. Conquer." className="h-14 w-auto object-contain" />
           </div>
           <div className="w-full">
             <h1 className='text-3xl mt-8 mb-2 font-semibold'>Add Problem</h1>

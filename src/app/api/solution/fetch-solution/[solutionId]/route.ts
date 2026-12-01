@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 
 export async function GET(
   _req: NextRequest,
@@ -8,44 +8,48 @@ export async function GET(
 ) {
   try {
     const { solutionId } = await params;
-    const solutionSnapshot = await adminFirestore
-      .collection("solutions")
-      .doc(solutionId)
-      .get();
-    if (!solutionSnapshot.exists) {
+    const solution = await prisma.solution.findUnique({
+      where: { id: solutionId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            uid: true,
+            username: true,
+            avatar: true,
+          },
+        },
+      },
+    });
+
+    if (!solution) {
       return NextResponse.json(
         { success: false, message: "Solution not found" },
         { status: 404 },
       );
     }
 
-    const solution = solutionSnapshot.data() ?? {};
-    const userId = typeof solution.userId === "string" ? solution.userId : "";
-    const userSnapshot = userId
-      ? await adminFirestore.collection("users").doc(userId).get()
-      : null;
-
     return NextResponse.json(
       {
         success: true,
         message: "Solution fetched successfully",
         solution: {
-          _id: solutionSnapshot.id,
+          _id: solution.id,
           problemId: solution.problemId,
           title: solution.title,
-          language: typeof solution.language === "string" ? solution.language : "JavaScript",
-          tags: Array.isArray(solution.tags) ? solution.tags : [],
-          explanation: typeof solution.explanation === "string" ? solution.explanation : "",
-          code: typeof solution.code === "string" ? solution.code : solution.sourceCode ?? "",
-          sourceCode: solution.sourceCode ?? solution.code ?? "",
-          isOfficial: solution.isOfficial === true,
-          createdAt: solution.createdAt ?? null,
-          updatedAt: solution.updatedAt ?? null,
-          userId: userSnapshot?.exists
+          language: solution.language ?? "JavaScript",
+          tags: solution.tags,
+          explanation: solution.explanation ?? "",
+          code: solution.code ?? solution.sourceCode,
+          sourceCode: solution.sourceCode,
+          isOfficial: solution.isOfficial,
+          createdAt: solution.createdAt.toISOString(),
+          updatedAt: solution.updatedAt.toISOString(),
+          userId: solution.user
             ? {
-                _id: userSnapshot.id,
-                username: userSnapshot.get("username"),
-                avatar: userSnapshot.get("avatar"),
+                _id: solution.user.uid,
+                username: solution.user.username,
+                avatar: solution.user.avatar,
               }
             : null,
         },
@@ -55,10 +59,10 @@ export async function GET(
   } catch (error) {
     console.error(
       "Something went wrong while fetching solution:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
-      { success: false, message: "Unable to fetch the solution" },
+      { success: false, message: "Unable to fetch solution" },
       { status: 500 },
     );
   }

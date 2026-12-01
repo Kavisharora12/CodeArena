@@ -1,11 +1,6 @@
-import { FieldPath, FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
-import {
-  getDiscussionAuthors,
-  serializeDiscussionComment,
-} from "@/lib/discussions";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 import { discussionCommentSchema } from "@/schemas/discussionSchema";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
@@ -33,56 +28,64 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   }
 
   try {
-    const discussionRef = adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .collection("discussions")
-      .doc(discussionId);
-    const discussion = await discussionRef.get();
-    if (!discussion.exists || discussion.get("isDeleted")) {
+    const discussion = await prisma.discussion.findFirst({
+      where: { id: discussionId, problemId, isDeleted: false },
+    });
+    if (!discussion) {
       return NextResponse.json(
         { success: false, message: "Discussion not found." },
         { status: 404 },
       );
     }
 
-    let query = discussionRef
-      .collection("comments")
-      .orderBy("createdAt", "asc")
-      .orderBy(FieldPath.documentId(), "asc")
-      .limit(pageSize + 1);
     const cursor = request.nextUrl.searchParams.get("cursor");
-    if (cursor) {
-      if (!firestoreDocumentId.safeParse(cursor).success) {
-        return NextResponse.json(
-          { success: false, message: "Invalid comment pagination cursor." },
-          { status: 400 },
-        );
-      }
-      const cursorSnapshot = await discussionRef.collection("comments").doc(cursor).get();
-      if (!cursorSnapshot.exists) {
-        return NextResponse.json(
-          { success: false, message: "Comment pagination cursor was not found." },
-          { status: 400 },
-        );
-      }
-      query = query.startAfter(cursorSnapshot);
-    }
-    const snapshot = await query.get();
-    const comments = snapshot.docs.slice(0, pageSize);
-    const authors = await getDiscussionAuthors(
-      comments.map((comment) => comment.get("authorUid") as string),
-    );
+
+    const items = await prisma.discussionComment.findMany({
+      where: {
+        discussionId,
+        isDeleted: false,
+      },
+      orderBy: { createdAt: "asc" },
+      take: pageSize + 1,
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      include: {
+        author: {
+          select: {
+            uid: true,
+            username: true,
+            avatar: true,
+          },
+        },
+      },
+    });
+
+    const hasMore = items.length > pageSize;
+    const pageItems = hasMore ? items.slice(0, pageSize) : items;
+    const nextCursor = hasMore ? pageItems[pageItems.length - 1]?.id ?? null : null;
+
+    const comments = pageItems.map((comment) => ({
+      _id: comment.id,
+      discussionId: comment.discussionId,
+      authorUid: comment.authorUid,
+      author: comment.author
+        ? {
+            uid: comment.author.uid,
+            username: comment.author.username,
+            avatar: comment.author.avatar,
+          }
+        : null,
+      content: comment.content,
+      parentCommentId: comment.parentCommentId,
+      isDeleted: comment.isDeleted,
+      createdAt: comment.createdAt.toISOString(),
+      updatedAt: comment.updatedAt.toISOString(),
+    }));
+
     return NextResponse.json({
       success: true,
-      comments: comments.map((comment) =>
-        serializeDiscussionComment(
-          comment,
-          authors.get(comment.get("authorUid") as string) ?? null,
-        ),
-      ),
-      nextCursor: snapshot.docs.length > pageSize ? comments.at(-1)?.id ?? null : null,
-      hasMore: snapshot.docs.length > pageSize,
+      comments,
+      nextCursor,
+      hasMore,
     });
   } catch (error) {
     console.error(
@@ -123,67 +126,87 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     }
 
     const { content, parentCommentId = null } = parsed.data;
-    const discussionRef = adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .collection("discussions")
-      .doc(discussionId);
-    const userRef = adminFirestore.collection("users").doc(session.uid);
-    const commentRef = discussionRef.collection("comments").doc();
-    let author: { uid: string; username: string; avatar: string } | null = null;
 
-    await adminFirestore.runTransaction(async (transaction) => {
-      const [discussion, user] = await Promise.all([
-        transaction.get(discussionRef),
-        transaction.get(userRef),
-      ]);
-      if (!discussion.exists || discussion.get("isDeleted")) {
-        throw new Error("DISCUSSION_NOT_FOUND");
-      }
-      if (!user.exists) throw new Error("USER_NOT_FOUND");
-
-      if (parentCommentId) {
-        const parentRef = discussionRef.collection("comments").doc(parentCommentId);
-        const parent = await transaction.get(parentRef);
-        if (!parent.exists || parent.get("isDeleted")) {
-          throw new Error("PARENT_COMMENT_NOT_FOUND");
-        }
-      }
-
-      author = {
-        uid: session.uid,
-        username: user.get("username") ?? "CodeArena user",
-        avatar: user.get("avatar") ?? "",
-      };
-      transaction.create(commentRef, {
-        discussionId,
-        authorUid: session.uid,
-        content,
-        parentCommentId,
-        isDeleted: false,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      transaction.update(discussionRef, {
-        commentsCount: FieldValue.increment(1),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+    const discussion = await prisma.discussion.findFirst({
+      where: { id: discussionId, problemId, isDeleted: false },
     });
+    if (!discussion) {
+      return NextResponse.json(
+        { success: false, message: "Discussion not found." },
+        { status: 404 },
+      );
+    }
 
-    const timestamp = new Date().toISOString();
+    if (parentCommentId) {
+      const parent = await prisma.discussionComment.findFirst({
+        where: { id: parentCommentId, discussionId, isDeleted: false },
+      });
+      if (!parent) {
+        return NextResponse.json(
+          { success: false, message: "Reply target not found." },
+          { status: 404 },
+        );
+      }
+    }
+
+    let user = await prisma.user.findUnique({
+      where: { uid: session.uid },
+    });
+    if (!user) {
+      user = await prisma.user.create({
+        data: {
+          uid: session.uid,
+          username: session.email?.split("@")[0] ?? "CodeArena user",
+          email: session.email ?? `${session.uid}@codearena.local`,
+        },
+      });
+    }
+
+    const [comment] = await prisma.$transaction([
+      prisma.discussionComment.create({
+        data: {
+          discussionId,
+          authorUid: session.uid,
+          content,
+          parentCommentId,
+        },
+        include: {
+          author: {
+            select: {
+              uid: true,
+              username: true,
+              avatar: true,
+            },
+          },
+        },
+      }),
+      prisma.discussion.update({
+        where: { id: discussionId },
+        data: {
+          commentsCount: { increment: 1 },
+        },
+      }),
+    ]);
+
     return NextResponse.json(
       {
         success: true,
         message: "Reply added successfully.",
         comment: {
-          _id: commentRef.id,
-          discussionId,
-          authorUid: session.uid,
-          author,
-          content,
-          parentCommentId,
-          createdAt: timestamp,
-          updatedAt: timestamp,
+          _id: comment.id,
+          discussionId: comment.discussionId,
+          authorUid: comment.authorUid,
+          author: comment.author
+            ? {
+                uid: comment.author.uid,
+                username: comment.author.username,
+                avatar: comment.author.avatar,
+              }
+            : null,
+          content: comment.content,
+          parentCommentId: comment.parentCommentId,
+          createdAt: comment.createdAt.toISOString(),
+          updatedAt: comment.updatedAt.toISOString(),
         },
       },
       { status: 201 },
@@ -193,24 +216,6 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       return NextResponse.json(
         { success: false, message: "Request body must be valid JSON." },
         { status: 400 },
-      );
-    }
-    if (error instanceof Error && error.message === "DISCUSSION_NOT_FOUND") {
-      return NextResponse.json(
-        { success: false, message: "Discussion not found." },
-        { status: 404 },
-      );
-    }
-    if (error instanceof Error && error.message === "PARENT_COMMENT_NOT_FOUND") {
-      return NextResponse.json(
-        { success: false, message: "Reply target not found." },
-        { status: 404 },
-      );
-    }
-    if (error instanceof Error && error.message === "USER_NOT_FOUND") {
-      return NextResponse.json(
-        { success: false, message: "Your CodeArena profile was not found." },
-        { status: 404 },
       );
     }
     console.error(

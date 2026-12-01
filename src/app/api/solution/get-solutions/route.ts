@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
 
 export async function GET(req: NextRequest) {
@@ -13,40 +13,41 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const snapshot = await adminFirestore
-      .collection("solutions")
-      .where("problemId", "==", problemId)
-      .get();
-    const solutions = await Promise.all(
-      snapshot.docs.map(async (solutionSnapshot) => {
-        const solution = solutionSnapshot.data();
-        const userId = typeof solution.userId === "string" ? solution.userId : "";
-        const userSnapshot = userId
-          ? await adminFirestore.collection("users").doc(userId).get()
-          : null;
+    const rawSolutions = await prisma.solution.findMany({
+      where: { problemId },
+      orderBy: { createdAt: "desc" },
+      include: {
+        user: {
+          select: {
+            id: true,
+            uid: true,
+            username: true,
+            avatar: true,
+          },
+        },
+      },
+    });
 
-        return {
-          _id: solutionSnapshot.id,
-          problemId: solution.problemId,
-          title: solution.title,
-          language: typeof solution.language === "string" ? solution.language : "JavaScript",
-          tags: Array.isArray(solution.tags) ? solution.tags : [],
-          explanation: typeof solution.explanation === "string" ? solution.explanation : "",
-          code: typeof solution.code === "string" ? solution.code : solution.sourceCode ?? "",
-          sourceCode: solution.sourceCode ?? solution.code ?? "",
-          isOfficial: solution.isOfficial === true,
-          createdAt: solution.createdAt ?? null,
-          updatedAt: solution.updatedAt ?? null,
-          userId: userSnapshot?.exists
-            ? {
-                _id: userSnapshot.id,
-                username: userSnapshot.get("username"),
-                avatar: userSnapshot.get("avatar"),
-              }
-            : null,
-        };
-      }),
-    );
+    const solutions = rawSolutions.map((solution) => ({
+      _id: solution.id,
+      problemId: solution.problemId,
+      title: solution.title,
+      language: solution.language ?? "JavaScript",
+      tags: solution.tags,
+      explanation: solution.explanation ?? "",
+      code: solution.code ?? solution.sourceCode,
+      sourceCode: solution.sourceCode,
+      isOfficial: solution.isOfficial,
+      createdAt: solution.createdAt.toISOString(),
+      updatedAt: solution.updatedAt.toISOString(),
+      userId: solution.user
+        ? {
+            _id: solution.user.uid,
+            username: solution.user.username,
+            avatar: solution.user.avatar,
+          }
+        : null,
+    }));
 
     return NextResponse.json(
       {
@@ -58,8 +59,8 @@ export async function GET(req: NextRequest) {
     );
   } catch (error) {
     console.error(
-      "Something went wrong while fetching solutions:",
-      error instanceof Error ? error.name : "UnknownError",
+      "Something went wrong while fetching solutions for problem:",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to fetch solutions" },

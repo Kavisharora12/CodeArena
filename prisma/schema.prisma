@@ -1,0 +1,251 @@
+// Prisma schema for CodeArena on PostgreSQL (Amazon RDS)
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String               @id @default(uuid())
+  uid              String               @unique // Firebase UID / Unique user identifier
+  username         String               @unique
+  email            String               @unique
+  password         String?              // Hashed password (bcrypt)
+  avatar           String               @default("https://avatar.iran.liara.run/public")
+  userType         String               @default("user") // "user" | "admin"
+  bio              String?
+  country          String?
+  university       String?
+  github           String?
+  linkedin         String?
+  isVerified       Boolean              @default(false)
+  verifyCode       String?
+  verifyCodeExpiry DateTime?
+  solvedProblems   Int                  @default(0)
+  skills           String[]             @default([])
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  submissions      Submission[]
+  solutions        Solution[]
+  discussions      Discussion[]
+  comments         DiscussionComment[]
+  votes            DiscussionVote[]
+  notifications    Notification[]
+  solvedQuestions  UserSolvedProblem[]
+  contestsJoined   ContestParticipant[]
+
+  @@map("users")
+}
+
+model Problem {
+  id          String   @id @default(uuid())
+  title       String
+  level       String   // "Easy" | "Medium" | "Hard"
+  description String   @db.Text
+  examples    String   @db.Text
+  constraints String   @db.Text
+  testCases   Json?    // Array of { input: string, output: string }
+  like        Int      @default(0)
+  dislike     Int      @default(0)
+  topics      String   // Topics/tags (e.g., "Array, Dynamic Programming")
+  companies   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  submissions     Submission[]
+  solutions       Solution[]
+  discussions     Discussion[]
+  solvedByUsers   UserSolvedProblem[]
+  contestProblems ContestProblem[]
+
+  @@map("problems")
+}
+
+model Submission {
+  id              String   @id @default(uuid())
+  userId          String
+  problemId       String
+  contestId       String?
+  status          String   // "Accepted" | "Wrong Answer" | "Time Limit Exceeded" | etc.
+  language        String   // "javascript", etc.
+  time            Float    // Execution time in ms
+  memory          Float?
+  sourceCode      String   @db.Text
+  passedTestCases Int?
+  totalTestCases  Int?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [uid], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([problemId])
+  @@map("submissions")
+}
+
+model Solution {
+  id          String   @id @default(uuid())
+  userId      String
+  problemId   String
+  title       String
+  tags        String[] @default([])
+  language    String?
+  explanation String?  @db.Text
+  code        String?  @db.Text
+  sourceCode  String   @db.Text
+  isOfficial  Boolean  @default(false)
+  upvotes     Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [uid], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([problemId])
+  @@index([userId])
+  @@map("solutions")
+}
+
+model Discussion {
+  id            String   @id @default(uuid())
+  problemId     String
+  authorUid     String
+  title         String
+  content       String   @db.Text
+  tags          String[] @default([])
+  votesCount    Int      @default(0)
+  commentsCount Int      @default(0)
+  isDeleted     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  problem  Problem             @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  author   User                @relation(fields: [authorUid], references: [uid], onDelete: Cascade)
+  comments DiscussionComment[]
+  votes    DiscussionVote[]
+
+  @@index([problemId, isDeleted, createdAt(sort: Desc)])
+  @@index([problemId, isDeleted, votesCount(sort: Desc)])
+  @@index([problemId, isDeleted, commentsCount(sort: Desc)])
+  @@map("discussions")
+}
+
+model DiscussionComment {
+  id              String   @id @default(uuid())
+  discussionId    String
+  authorUid       String
+  content         String   @db.Text
+  parentCommentId String?
+  isDeleted       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  discussion    Discussion          @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  author        User                @relation(fields: [authorUid], references: [uid], onDelete: Cascade)
+  parentComment DiscussionComment?  @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies       DiscussionComment[] @relation("CommentReplies")
+
+  @@index([discussionId, createdAt(sort: Asc)])
+  @@map("discussion_comments")
+}
+
+model DiscussionVote {
+  id           String   @id @default(uuid())
+  discussionId String
+  userId       String
+  createdAt    DateTime @default(now())
+
+  discussion Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@unique([discussionId, userId])
+  @@map("discussion_votes")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  message   String   @db.Text
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model UserSolvedProblem {
+  id        String   @id @default(uuid())
+  userId    String
+  problemId String
+  solvedAt  DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [uid], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, problemId])
+  @@map("user_solved_problems")
+}
+
+model Contest {
+  id              String    @id @default(uuid())
+  title           String
+  description     String    @db.Text
+  instructions    String?   @db.Text
+  startsAt        DateTime
+  endsAt          DateTime
+  accessCode      String?
+  accessCodeSalt  String?
+  accessCodeHash  String?
+  ownerUid        String?
+  ownerName       String?
+  scorePerProblem Int       @default(100)
+  status          String    @default("draft") // "draft" | "published" | "cancelled"
+  publishedAt     DateTime?
+  cancelledAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  problems     ContestProblem[]
+  participants ContestParticipant[]
+
+  @@map("contests")
+}
+
+model ContestProblem {
+  id        String @id @default(uuid())
+  contestId String
+  problemId String
+  order     Int    @default(0)
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, problemId])
+  @@map("contest_problems")
+}
+
+model ContestParticipant {
+  id               String    @id @default(uuid())
+  contestId        String
+  userId           String
+  score            Int       @default(0)
+  solvedProblemIds String[]  @default([])
+  scoreAchievedAt  DateTime?
+  joinedAt         DateTime  @default(now())
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [uid], onDelete: Cascade)
+
+  @@unique([contestId, userId])
+  @@map("contest_participants")
+}

@@ -32,47 +32,47 @@ export default function NavDropdown({ session, signOut, theme }: NavDropdownProp
             {session && <NotificationsControl session={session} />}
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                    <button type="button" aria-label="Open profile menu" className="size-9 overflow-hidden rounded-full border-2 bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <button type="button" aria-label="Open profile menu" className="size-9 overflow-hidden rounded-full border-2 border-amber-400/60 bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 hover:scale-105 transition-transform">
                         <img src={session?.user.avatar} alt="" className="w-full h-full object-cover" />
                     </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent className="w-[18rem]" align="center">
+                <DropdownMenuContent className="w-[18rem] bg-[#111115] border border-zinc-800 text-zinc-100 shadow-2xl" align="end">
                     <DropdownMenuLabel>
                         <Link href={`/dashboard/${session?.user._id}`}>
                             <div className="flex items-center gap-4 my-2">
-                                <div className="w-16 h-16 rounded-full overflow-hidden border">
+                                <div className="w-14 h-14 rounded-full overflow-hidden border border-amber-400/40">
                                     <img src={session?.user.avatar} alt="" className="w-full h-full object-cover" />
                                 </div>
                                 <div className="w-[70%] relative">
-                                    <h2 className="text-2xl font-semibold truncate w-full">{session?.user.username}</h2>
-                                    {session?.user.userType === "admin" &&  <img src="/admin text dark.png" className={`w-16 mt-1 mb-2`} alt="" />
+                                    <h2 className="text-lg font-semibold truncate w-full text-white">{session?.user.username}</h2>
+                                    {session?.user.userType === "admin" &&  <span className="inline-block px-2 py-0.5 mt-1 rounded text-[10px] font-bold bg-amber-400/20 text-amber-300 border border-amber-400/30">ADMIN</span>
                                     }
 
-                                    <p className="w-full text-sm leading-4 text-yellow-300">Access all features with our Premium subscription!</p>
+                                    <p className="w-full text-xs leading-4 text-amber-400/80 mt-1">Ready to solve challenges!</p>
                                 </div>
                             </div>
                         </Link>
                     </DropdownMenuLabel>
-                    <DropdownMenuSeparator />
+                    <DropdownMenuSeparator className="bg-zinc-800" />
                     <DropdownMenuGroup>
-                        <DropdownMenuItem className=' cursor-pointer'>
-                            <FlaskConical className='resize-custom w-5 mr-2' /> Try New Features
+                        <DropdownMenuItem className='cursor-pointer hover:bg-zinc-800/60 hover:text-amber-300'>
+                            <FlaskConical className='resize-custom w-4 mr-2 text-amber-400' /> Try New Features
                         </DropdownMenuItem>
-                        <DropdownMenuItem className=' cursor-pointer'>
-                            <CreditCard className='resize-custom w-5 mr-2' /> Billing
+                        <DropdownMenuItem className='cursor-pointer hover:bg-zinc-800/60 hover:text-amber-300'>
+                            <CreditCard className='resize-custom w-4 mr-2 text-amber-400' /> Billing
                         </DropdownMenuItem>
-                        <DropdownMenuItem className=' cursor-pointer'>
-                            <Settings className='resize-custom w-5 mr-2' /> Settings
+                        <DropdownMenuItem className='cursor-pointer hover:bg-zinc-800/60 hover:text-amber-300'>
+                            <Settings className='resize-custom w-4 mr-2 text-amber-400' /> Settings
                         </DropdownMenuItem>
-                        <DropdownMenuItem className=' cursor-pointer'>
-                            <Package className='resize-custom w-5 mr-2' /> Orders
+                        <DropdownMenuItem className='cursor-pointer hover:bg-zinc-800/60 hover:text-amber-300'>
+                            <Package className='resize-custom w-4 mr-2 text-amber-400' /> Orders
                         </DropdownMenuItem>
                     </DropdownMenuGroup>
-                    <DropdownMenuSeparator />
-                    <div className='p-1 flex gap-4 items-center sm:text-base'><ModeToggle /> {theme && theme[0].toUpperCase() + theme?.slice(1)}</div>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={() => signOut()} className='sm:text-base cursor-pointer'>
-                        <LogOut className='resize-custom w-5 mr-2' /> Sign out
+                    <DropdownMenuSeparator className="bg-zinc-800" />
+                    <div className='p-2 flex gap-3 items-center text-sm text-zinc-300'><ModeToggle /> {theme && theme[0].toUpperCase() + theme?.slice(1)}</div>
+                    <DropdownMenuSeparator className="bg-zinc-800" />
+                    <DropdownMenuItem onClick={() => signOut()} className='text-sm cursor-pointer text-red-400 hover:bg-red-500/10 hover:text-red-300'>
+                        <LogOut className='resize-custom w-4 mr-2' /> Sign out
                     </DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>

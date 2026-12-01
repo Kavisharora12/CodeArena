@@ -8,9 +8,6 @@ import {
   useMemo,
   useState,
 } from "react";
-import { onAuthStateChanged } from "firebase/auth";
-
-import { firebaseAuth } from "@/lib/firebase";
 
 export interface CodeArenaSession {
   user: {
@@ -71,11 +68,7 @@ export default function AuthProvider({
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(firebaseAuth, () => {
-      void refreshSession();
-    });
-
-    return unsubscribe;
+    void refreshSession();
   }, [refreshSession]);
 
   const value = useMemo(

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 
 export async function GET(req: NextRequest) {
@@ -21,14 +21,11 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const submissionSnapshot = await adminFirestore
-      .collection("submissions")
-      .doc(submissionId)
-      .get();
-    if (
-      !submissionSnapshot.exists ||
-      submissionSnapshot.get("userId") !== session.uid
-    ) {
+    const submission = await prisma.submission.findUnique({
+      where: { id: submissionId },
+    });
+
+    if (!submission || submission.userId !== session.uid) {
       return NextResponse.json(
         { success: false, message: "Submitted code not found" },
         { status: 404 },
@@ -40,8 +37,8 @@ export async function GET(req: NextRequest) {
         success: true,
         message: "Submission details found successfully",
         submissionDetails: {
-          _id: submissionSnapshot.id,
-          ...submissionSnapshot.data(),
+          _id: submission.id,
+          ...submission,
         },
       },
       { status: 200 },
@@ -49,7 +46,7 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     console.error(
       "Something went wrong while fetching submission details:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to fetch submission details" },

@@ -1,7 +1,6 @@
-import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession, isFirebaseAdmin } from "@/lib/firebaseSession";
 import { discussionCommentEditSchema } from "@/schemas/discussionSchema";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
@@ -40,22 +39,19 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
         { status: 400 },
       );
     }
-    const commentRef = adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .collection("discussions")
-      .doc(discussionId)
-      .collection("comments")
-      .doc(commentId);
-    const snapshot = await commentRef.get();
-    if (!snapshot.exists || snapshot.get("isDeleted")) {
+
+    const comment = await prisma.discussionComment.findFirst({
+      where: { id: commentId, discussionId, isDeleted: false },
+    });
+    if (!comment) {
       return NextResponse.json(
         { success: false, message: "Reply not found." },
         { status: 404 },
       );
     }
+
     if (
-      snapshot.get("authorUid") !== session.uid &&
+      comment.authorUid !== session.uid &&
       !(await isFirebaseAdmin(session.uid))
     ) {
       return NextResponse.json(
@@ -64,10 +60,13 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    await commentRef.update({
-      content: parsed.data.content,
-      updatedAt: FieldValue.serverTimestamp(),
+    await prisma.discussionComment.update({
+      where: { id: commentId },
+      data: {
+        content: parsed.data.content,
+      },
     });
+
     return NextResponse.json({ success: true, message: "Reply updated." });
   } catch (error) {
     if (error instanceof SyntaxError) {
@@ -78,7 +77,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     }
     console.error(
       "Unable to edit discussion reply:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to update this reply." },
@@ -104,67 +103,65 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
   }
 
   try {
-    const discussionRef = adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .collection("discussions")
-      .doc(discussionId);
-    const commentRef = discussionRef.collection("comments").doc(commentId);
     const admin = await isFirebaseAdmin(session.uid);
-    const decremented = await adminFirestore.runTransaction(async (transaction) => {
-      const [discussion, comment, childComments] = await Promise.all([
-        transaction.get(discussionRef),
-        transaction.get(commentRef),
-        transaction.get(
-          discussionRef
-            .collection("comments")
-            .where("parentCommentId", "==", commentId)
-            .limit(1),
-        ),
-      ]);
-      if (!discussion.exists || !comment.exists || comment.get("isDeleted")) {
-        throw new Error("REPLY_NOT_FOUND");
-      }
-      if (comment.get("authorUid") !== session.uid && !admin) {
-        throw new Error("FORBIDDEN");
-      }
-      if (!childComments.empty) {
-        transaction.update(commentRef, {
-          content: "",
-          isDeleted: true,
-          deletedAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-        return false;
-      }
-      transaction.delete(commentRef);
-      transaction.update(discussionRef, {
-        commentsCount: FieldValue.increment(-1),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      return true;
+
+    const comment = await prisma.discussionComment.findFirst({
+      where: { id: commentId, discussionId, isDeleted: false },
     });
-    return NextResponse.json({
-      success: true,
-      message: "Reply deleted.",
-      removedFromCount: decremented,
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message === "REPLY_NOT_FOUND") {
+    if (!comment) {
       return NextResponse.json(
         { success: false, message: "Reply not found." },
         { status: 404 },
       );
     }
-    if (error instanceof Error && error.message === "FORBIDDEN") {
+
+    if (comment.authorUid !== session.uid && !admin) {
       return NextResponse.json(
         { success: false, message: "You can only delete your own replies." },
         { status: 403 },
       );
     }
+
+    const childCount = await prisma.discussionComment.count({
+      where: { parentCommentId: commentId },
+    });
+
+    if (childCount > 0) {
+      await prisma.discussionComment.update({
+        where: { id: commentId },
+        data: {
+          content: "",
+          isDeleted: true,
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        message: "Reply deleted.",
+        removedFromCount: false,
+      });
+    }
+
+    await prisma.$transaction([
+      prisma.discussionComment.delete({
+        where: { id: commentId },
+      }),
+      prisma.discussion.update({
+        where: { id: discussionId },
+        data: {
+          commentsCount: { decrement: 1 },
+        },
+      }),
+    ]);
+
+    return NextResponse.json({
+      success: true,
+      message: "Reply deleted.",
+      removedFromCount: true,
+    });
+  } catch (error) {
     console.error(
       "Unable to delete discussion reply:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
       { success: false, message: "Unable to delete this reply." },

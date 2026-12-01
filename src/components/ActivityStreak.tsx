@@ -54,7 +54,7 @@ export default function ActivityStreak({ session }: ActivityStreakProps) {
 
   return (
     <div
-      className="hidden h-9 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm md:flex"
+      className="hidden h-8 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 text-xs font-semibold text-amber-400 shadow-[0_0_12px_rgba(252,187,0,0.15)] md:flex transition-all hover:bg-amber-500/20"
       aria-label={streak === null
         ? hasError ? "Daily activity streak unavailable" : "Loading daily activity streak"
         : `${streak} day daily activity streak`}
@@ -62,11 +62,11 @@ export default function ActivityStreak({ session }: ActivityStreakProps) {
         ? "Activity streak could not be loaded."
         : "A day counts when you save a code submission. Dates are evaluated in UTC."}
     >
-      <Flame aria-hidden="true" className="size-4 text-primary" />
-      <span className="min-w-4 text-center font-medium">
-        {streak === null ? hasError ? "—" : <span className="inline-block h-3 w-3 animate-pulse rounded-full bg-muted" /> : streak}
+      <Flame aria-hidden="true" className="size-3.5 fill-amber-400 text-amber-400 animate-pulse" />
+      <span className="min-w-4 text-center font-bold font-mono">
+        {streak === null ? hasError ? "—" : <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-amber-400/50" /> : streak}
       </span>
-      <span className="hidden text-muted-foreground xl:inline">day streak</span>
+      <span className="hidden text-amber-400/80 font-medium xl:inline">Streak</span>
     </div>
   );
 }

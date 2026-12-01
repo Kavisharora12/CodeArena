@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ca-grad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B76DB" />
+      <stop offset="50%" stop-color="#836ee5" />
+      <stop offset="100%" stop-color="#AB82EB" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#ca-grad)" />
+  <path
+    d="M23 21L12 32l11 11"
+    stroke="#ffffff"
+    stroke-width="5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M41 21l11 11-11 11"
+    stroke="#ffffff"
+    stroke-width="5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M35.5 18.5l-7 27"
+    stroke="#ffffff"
+    stroke-width="4.8"
+    stroke-linecap="round"
+  />
+</svg>

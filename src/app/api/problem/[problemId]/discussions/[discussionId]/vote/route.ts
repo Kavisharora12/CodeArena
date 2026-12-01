@@ -1,7 +1,6 @@
-import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
 
@@ -29,59 +28,84 @@ export async function POST(
   }
 
   try {
-    const postRef = adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .collection("discussions")
-      .doc(discussionId);
-    const voteRef = postRef.collection("votes").doc(session.uid);
-    const voted = await adminFirestore.runTransaction(async (transaction) => {
-      const [post, vote] = await Promise.all([
-        transaction.get(postRef),
-        transaction.get(voteRef),
-      ]);
-      if (!post.exists || post.get("isDeleted")) {
-        throw new Error("DISCUSSION_NOT_FOUND");
-      }
-      if (vote.exists) {
-        transaction.delete(voteRef);
-        transaction.update(postRef, {
-          votesCount: FieldValue.increment(-1),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-        return false;
-      }
-      transaction.create(voteRef, {
-        uid: session.uid,
-        createdAt: FieldValue.serverTimestamp(),
-      });
-      transaction.update(postRef, {
-        votesCount: FieldValue.increment(1),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      return true;
+    const discussion = await prisma.discussion.findFirst({
+      where: { id: discussionId, problemId, isDeleted: false },
     });
 
-    const post = await postRef.get();
-    return NextResponse.json({
-      success: true,
-      message: voted ? "Upvoted discussion." : "Upvote removed.",
-      hasVoted: voted,
-      votesCount: post.get("votesCount") ?? 0,
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message === "DISCUSSION_NOT_FOUND") {
+    if (!discussion) {
       return NextResponse.json(
         { success: false, message: "Discussion not found." },
         { status: 404 },
       );
     }
+
+    let user = await prisma.user.findUnique({
+      where: { uid: session.uid },
+    });
+    if (!user) {
+      user = await prisma.user.create({
+        data: {
+          uid: session.uid,
+          username: session.email?.split("@")[0] ?? "CodeArena user",
+          email: session.email ?? `${session.uid}@codearena.local`,
+        },
+      });
+    }
+
+    const existingVote = await prisma.discussionVote.findUnique({
+      where: {
+        discussionId_userId: {
+          discussionId,
+          userId: session.uid,
+        },
+      },
+    });
+
+    let hasVoted = false;
+    let updatedDiscussion;
+
+    if (existingVote) {
+      const [, updated] = await prisma.$transaction([
+        prisma.discussionVote.delete({
+          where: { id: existingVote.id },
+        }),
+        prisma.discussion.update({
+          where: { id: discussionId },
+          data: { votesCount: { decrement: 1 } },
+        }),
+      ]);
+      hasVoted = false;
+      updatedDiscussion = updated;
+    } else {
+      const [, updated] = await prisma.$transaction([
+        prisma.discussionVote.create({
+          data: {
+            discussionId,
+            userId: session.uid,
+          },
+        }),
+        prisma.discussion.update({
+          where: { id: discussionId },
+          data: { votesCount: { increment: 1 } },
+        }),
+      ]);
+      hasVoted = true;
+      updatedDiscussion = updated;
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: hasVoted ? "Upvoted discussion." : "Upvote removed.",
+      hasVoted,
+      votesCount: updatedDiscussion.votesCount,
+    });
+  } catch (error) {
     console.error(
       "Unable to toggle discussion vote:",
-      error instanceof Error ? error.name : "UnknownError",
+      error instanceof Error ? error.message : "UnknownError",
     );
     return NextResponse.json(
-      { success: false, message: "Unable to update your vote." },
+      { success: false, message: "Unable to update vote." },
       { status: 500 },
     );
   }

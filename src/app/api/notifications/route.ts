@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession } from "@/lib/firebaseSession";
 import { parseBoundedJson } from "@/schemas/codeExecutionSchema";
 import { notificationCreateSchema } from "@/schemas/notificationSchema";
@@ -17,29 +16,24 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const snapshot = await adminFirestore.collection("notifications")
-      .where("published", "==", true)
-      .limit(50)
-      .get();
-    const notifications = snapshot.docs
-      .map((document) => {
-        const data = document.data();
-        return {
-          id: document.id,
-          title: data.title,
-          message: data.message,
-          createdAt: data.createdAt ?? null,
-        };
-      })
-      .sort((left, right) =>
-        String(right.createdAt).localeCompare(String(left.createdAt)),
-      );
+    const rawNotifications = await prisma.notification.findMany({
+      take: 50,
+      orderBy: { createdAt: "desc" },
+    });
+
+    const notifications = rawNotifications.map((n) => ({
+      id: n.id,
+      title: n.title,
+      message: n.message,
+      createdAt: n.createdAt.toISOString(),
+    }));
+
     return NextResponse.json(
       { success: true, notifications },
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
-    console.error("Unable to list notifications:", error instanceof Error ? error.name : "UnknownError");
+    console.error("Unable to list notifications:", error instanceof Error ? error.message : "UnknownError");
     return NextResponse.json(
       { success: false, message: "Unable to load notifications." },
       { status: 500 },
@@ -71,34 +65,40 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const userSnapshot = await adminFirestore.collection("users").doc(session.uid).get();
-    if (!userSnapshot.exists || !canPublishNotification(userSnapshot.get("userType"))) {
+    const user = await prisma.user.findUnique({
+      where: { uid: session.uid },
+    });
+
+    if (!user || !canPublishNotification(user.userType)) {
       return NextResponse.json(
         { success: false, message: "Only admins can publish notifications." },
         { status: 403 },
       );
     }
 
-    const notificationRef = adminFirestore.collection("notifications").doc();
-    const createdAt = new Date().toISOString();
-    const notification = {
-      ...parsed.data,
-      authorUid: session.uid,
-      published: true,
-      createdAt,
-      updatedAt: FieldValue.serverTimestamp(),
-    };
-    await notificationRef.create(notification);
+    const created = await prisma.notification.create({
+      data: {
+        userId: session.uid,
+        title: parsed.data.title,
+        message: parsed.data.message,
+      },
+    });
+
     return NextResponse.json(
       {
         success: true,
         message: "Announcement published.",
-        notification: { id: notificationRef.id, ...parsed.data, createdAt },
+        notification: {
+          id: created.id,
+          title: created.title,
+          message: created.message,
+          createdAt: created.createdAt.toISOString(),
+        },
       },
       { status: 201 },
     );
   } catch (error) {
-    console.error("Unable to publish notification:", error instanceof Error ? error.name : "UnknownError");
+    console.error("Unable to publish notification:", error instanceof Error ? error.message : "UnknownError");
     return NextResponse.json(
       { success: false, message: "Unable to publish the notification." },
       { status: 500 },

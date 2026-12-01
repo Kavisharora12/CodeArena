@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
 import { useSession } from "@/context/AuthProvider";
-import { signOut as signOutFirebase } from "firebase/auth";
 import { Menu, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -13,13 +12,12 @@ import NavDropdown from "./NavDropdown";
 import NavLinks from "./NavLinks";
 import NavRunButtonsContainer from "./NavRunButtonsContainer";
 import { Button } from "./ui/button";
-import { firebaseAuth } from "@/lib/firebase";
 
 export default function Header() {
   const [mounted, setMounted] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { theme } = useTheme();
-  const { data: session, status } = useSession();
+  const { data: session, status, refreshSession } = useSession();
   const pathname = usePathname();
   const router = useRouter();
   const isProblemWorkspace = pathname.startsWith("/problem/");
@@ -31,7 +29,7 @@ export default function Header() {
         toast.error("Unable to end your CodeArena session. Please retry.");
         return;
       }
-      await signOutFirebase(firebaseAuth);
+      await refreshSession();
       router.replace("/sign-in");
     } catch {
       toast.error("Unable to sign out. Please check your connection and retry.");
@@ -46,22 +44,22 @@ export default function Header() {
     setMobileMenuOpen(false);
   }, [pathname]);
 
-  if (!mounted) {
+  if (!mounted || pathname === "/" || pathname === "/problems") {
     return null;
   }
 
   return (
-    <header className="relative z-30 w-full border-b bg-background">
-      <div className="mx-auto flex min-h-14 max-w-7xl flex-wrap items-center justify-between gap-2 px-2 py-1 sm:min-h-16 sm:gap-4 sm:px-6 sm:py-0">
+    <header className="sticky top-0 z-40 w-full border-b border-border/80 bg-[#0f0f0f]/80 backdrop-blur-xl transition-colors">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
         <Link
           href="/"
           aria-label="CodeArena home"
-          className="flex shrink-0 items-center rounded-md bg-black px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex shrink-0 items-center bg-transparent px-1 py-1 transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <img
             src="/codearena-wordmark.png"
             alt="CodeArena — Compete. Code. Conquer."
-            className="h-8 w-32 object-contain sm:h-10 sm:w-40"
+            className="h-9 w-auto object-contain sm:h-10"
           />
         </Link>
 
@@ -69,25 +67,31 @@ export default function Header() {
           {isProblemWorkspace ? (
             <NavRunButtonsContainer session={session} />
           ) : (
-            <NavLinks
-              session={session}
-              pathname={pathname}
-              className="justify-center"
-            />
+            <div className="rounded-full border border-white/10 bg-[#0f0f14]/75 p-1 backdrop-blur-xl shadow-[0_4px_20px_rgba(0,0,0,0.3)]">
+              <NavLinks
+                session={session}
+                pathname={pathname}
+                className="justify-center"
+              />
+            </div>
           )}
         </div>
 
-        <div className="flex max-w-full shrink-0 items-center gap-2">
+        <div className="flex max-w-full shrink-0 items-center gap-2.5">
           {status !== "loading" && !session && (
-            <div className="hidden items-center gap-2 lg:flex">
-              <Button variant="ghost" asChild>
+            <div className="hidden items-center gap-2.5 lg:flex">
+              <Button
+                variant="ghost"
+                asChild
+                className="rounded-full px-4 text-sm font-medium text-muted-foreground hover:bg-secondary/70 hover:text-foreground transition-all"
+              >
                 <Link href="/sign-in">Sign in</Link>
               </Button>
               <Button
                 asChild
-                className="bg-primary text-primary-foreground hover:bg-primary-hover"
+                className="codehelp-btn-gradient rounded-full px-5 text-sm font-semibold text-white transition-all duration-200 hover:scale-[1.03] active:scale-[0.98]"
               >
-                <Link href="/sign-up">Create account</Link>
+                <Link href="/sign-up">Get Started</Link>
               </Button>
             </div>
           )}
@@ -98,7 +102,7 @@ export default function Header() {
             type="button"
             variant="outline"
             size="icon"
-            className="lg:hidden"
+            className="rounded-full lg:hidden"
             aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={mobileMenuOpen}
             aria-controls="mobile-navigation"
@@ -116,7 +120,7 @@ export default function Header() {
       {mobileMenuOpen && (
         <div
           id="mobile-navigation"
-          className="border-t bg-background px-4 py-4 sm:px-6 lg:hidden"
+          className="border-t border-border bg-[#0f0f0f]/95 backdrop-blur-xl px-4 py-4 sm:px-6 lg:hidden animate-in fade-in slide-in-from-top-2 duration-200"
         >
           <NavLinks
             session={session}
@@ -124,19 +128,12 @@ export default function Header() {
             onNavigate={() => setMobileMenuOpen(false)}
           />
           {status !== "loading" && !session && (
-            <div className="mt-4 grid grid-cols-2 gap-2 border-t pt-4">
-              <Button variant="outline" asChild>
-                <Link href="/sign-in" onClick={() => setMobileMenuOpen(false)}>
-                  Sign in
-                </Link>
+            <div className="mt-4 flex flex-col gap-2 border-t border-border pt-4">
+              <Button variant="outline" asChild className="w-full rounded-full">
+                <Link href="/sign-in">Sign in</Link>
               </Button>
-              <Button
-                asChild
-                className="bg-primary text-primary-foreground hover:bg-primary-hover"
-              >
-                <Link href="/sign-up" onClick={() => setMobileMenuOpen(false)}>
-                  Create account
-                </Link>
+              <Button asChild className="codehelp-btn-gradient w-full rounded-full text-white font-semibold">
+                <Link href="/sign-up">Get Started</Link>
               </Button>
             </div>
           )}

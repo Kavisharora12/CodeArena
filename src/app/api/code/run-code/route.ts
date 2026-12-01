@@ -1,6 +1,6 @@
 import { getFirebaseSession } from "@/lib/firebaseSession";
 import { NextRequest, NextResponse } from "next/server";
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import { acquireExecutionSlot, consumeExecutionRateLimit } from "@/lib/executionGuard";
 import { runJavaScript, MAX_EXECUTION_MS } from "@/lib/javascriptRunner";
 import { codeRunRequestSchema, parseBoundedJson } from "@/schemas/codeExecutionSchema";
@@ -51,28 +51,32 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const problem = await adminFirestore.collection("problems").doc(parsed.data.problemId).get();
-    if (!problem.exists) {
+    const problem = await prisma.problem.findUnique({
+      where: { id: parsed.data.problemId },
+    });
+    if (!problem) {
       return NextResponse.json({ success: false, message: "Problem not found." }, { status: 404 });
     }
     const result = await runJavaScript(parsed.data);
     return NextResponse.json({
       success: true,
-      result,
-      limits: { timeMs: MAX_EXECUTION_MS },
+      message: "Code executed successfully.",
+      result: {
+        status: result.status,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        runtimeMs: result.runtimeMs,
+        timeLimitMs: MAX_EXECUTION_MS,
+      },
     });
   } catch (error) {
     console.error(
-      "JavaScript run failed:",
+      "Code execution error:",
       error instanceof Error ? { name: error.name, message: error.message } : error,
     );
-    const status = error instanceof Error && /limit/iu.test(error.message) ? 413 : 500;
     return NextResponse.json(
-      {
-        success: false,
-        message: error instanceof Error ? error.message : "Unable to run JavaScript code.",
-      },
-      { status },
+      { success: false, message: "Code execution failed." },
+      { status: 500 },
     );
   } finally {
     releaseSlot();

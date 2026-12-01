@@ -1,8 +1,6 @@
 import "server-only";
 
-import type { DocumentData, DocumentSnapshot } from "firebase-admin/firestore";
-
-import { adminFirestore } from "@/lib/firebaseAdmin";
+import { prisma } from "@/lib/prisma";
 import type { IDiscussionAuthor } from "@/models/Discussion";
 
 export function makeSearchTerms(title: string, content: string): string[] {
@@ -26,25 +24,30 @@ export async function getDiscussionAuthors(
   uids: string[],
 ): Promise<Map<string, IDiscussionAuthor | null>> {
   const uniqueUids = Array.from(new Set(uids)).filter(Boolean);
-  const refs = uniqueUids.map((uid) => adminFirestore.collection("users").doc(uid));
-  const snapshots = refs.length ? await adminFirestore.getAll(...refs) : [];
+  const users = await prisma.user.findMany({
+    where: { uid: { in: uniqueUids } },
+    select: { uid: true, username: true, avatar: true },
+  });
 
-  return new Map(
-    snapshots.map((snapshot) => [
-      snapshot.id,
-      snapshot.exists
+  const map = new Map<string, IDiscussionAuthor | null>();
+  for (const uid of uniqueUids) {
+    const user = users.find((u) => u.uid === uid);
+    map.set(
+      uid,
+      user
         ? {
-            uid: snapshot.id,
-            username: snapshot.get("username") ?? "CodeArena user",
-            avatar: snapshot.get("avatar") ?? "",
+            uid: user.uid,
+            username: user.username,
+            avatar: user.avatar ?? "",
           }
         : null,
-    ]),
-  );
+    );
+  }
+  return map;
 }
 
 export function serializeDiscussion(
-  snapshot: DocumentSnapshot<DocumentData>,
+  snapshot: any,
   author: IDiscussionAuthor | null,
   hasVoted = false,
 ) {
@@ -75,7 +78,7 @@ export function serializeDiscussion(
 }
 
 export function serializeDiscussionComment(
-  snapshot: DocumentSnapshot<DocumentData>,
+  snapshot: any,
   author: IDiscussionAuthor | null,
 ) {
   const data = snapshot.data() ?? {};

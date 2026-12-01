@@ -1,12 +1,6 @@
-import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest, NextResponse } from "next/server";
 
-import { adminFirestore } from "@/lib/firebaseAdmin";
-import {
-  getDiscussionAuthors,
-  makeSearchTerms,
-  serializeDiscussion,
-} from "@/lib/discussions";
+import { prisma } from "@/lib/prisma";
 import { getFirebaseSession, isFirebaseAdmin } from "@/lib/firebaseSession";
 import { discussionContentSchema } from "@/schemas/discussionSchema";
 import { firestoreDocumentId } from "@/schemas/similarQuestionSchema";
@@ -32,32 +26,60 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   }
 
   try {
-    const ref = adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .collection("discussions")
-      .doc(discussionId);
-    const [snapshot, session] = await Promise.all([
-      ref.get(),
-      getFirebaseSession(request),
-    ]);
-    if (!snapshot.exists || snapshot.get("isDeleted")) {
+    const session = await getFirebaseSession(request);
+
+    const discussion = await prisma.discussion.findFirst({
+      where: {
+        id: discussionId,
+        problemId,
+        isDeleted: false,
+      },
+      include: {
+        author: {
+          select: {
+            uid: true,
+            username: true,
+            avatar: true,
+          },
+        },
+        votes: session?.uid
+          ? {
+              where: { userId: session.uid },
+            }
+          : false,
+      },
+    });
+
+    if (!discussion) {
       return NextResponse.json(
         { success: false, message: "Discussion not found." },
         { status: 404 },
       );
     }
-    const [authors, vote] = await Promise.all([
-      getDiscussionAuthors([snapshot.get("authorUid") as string]),
-      session?.uid ? ref.collection("votes").doc(session.uid).get() : null,
-    ]);
+
     return NextResponse.json({
       success: true,
-      discussion: serializeDiscussion(
-        snapshot,
-        authors.get(snapshot.get("authorUid") as string) ?? null,
-        vote?.exists ?? false,
-      ),
+      discussion: {
+        _id: discussion.id,
+        problemId: discussion.problemId,
+        authorUid: discussion.authorUid,
+        author: discussion.author
+          ? {
+              uid: discussion.author.uid,
+              username: discussion.author.username,
+              avatar: discussion.author.avatar,
+            }
+          : null,
+        title: discussion.title,
+        content: discussion.content,
+        tags: discussion.tags,
+        votesCount: discussion.votesCount,
+        commentsCount: discussion.commentsCount,
+        hasVoted: Boolean(discussion.votes && discussion.votes.length > 0),
+        isDeleted: discussion.isDeleted,
+        createdAt: discussion.createdAt.toISOString(),
+        updatedAt: discussion.updatedAt.toISOString(),
+      },
     });
   } catch (error) {
     console.error(
@@ -96,20 +118,20 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
         { status: 400 },
       );
     }
-    const ref = adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .collection("discussions")
-      .doc(discussionId);
-    const snapshot = await ref.get();
-    if (!snapshot.exists || snapshot.get("isDeleted")) {
+
+    const discussion = await prisma.discussion.findFirst({
+      where: { id: discussionId, problemId, isDeleted: false },
+    });
+
+    if (!discussion) {
       return NextResponse.json(
         { success: false, message: "Discussion not found." },
         { status: 404 },
       );
     }
+
     if (
-      snapshot.get("authorUid") !== session.uid &&
+      discussion.authorUid !== session.uid &&
       !(await isFirebaseAdmin(session.uid))
     ) {
       return NextResponse.json(
@@ -119,13 +141,15 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     }
 
     const { title, content, tags } = parsed.data;
-    await ref.update({
-      title,
-      content,
-      tags: Array.from(new Set(tags)),
-      searchTerms: makeSearchTerms(title, content),
-      updatedAt: FieldValue.serverTimestamp(),
+    await prisma.discussion.update({
+      where: { id: discussionId },
+      data: {
+        title,
+        content,
+        tags: Array.from(new Set(tags)),
+      },
     });
+
     return NextResponse.json({
       success: true,
       message: "Discussion updated successfully.",
@@ -166,20 +190,19 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
   }
 
   try {
-    const ref = adminFirestore
-      .collection("problems")
-      .doc(problemId)
-      .collection("discussions")
-      .doc(discussionId);
-    const snapshot = await ref.get();
-    if (!snapshot.exists || snapshot.get("isDeleted")) {
+    const discussion = await prisma.discussion.findFirst({
+      where: { id: discussionId, problemId, isDeleted: false },
+    });
+
+    if (!discussion) {
       return NextResponse.json(
         { success: false, message: "Discussion not found." },
         { status: 404 },
       );
     }
+
     if (
-      snapshot.get("authorUid") !== session.uid &&
+      discussion.authorUid !== session.uid &&
       !(await isFirebaseAdmin(session.uid))
     ) {
       return NextResponse.json(
@@ -188,16 +211,17 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    await ref.update({
-      title: "Deleted discussion",
-      content: "",
-      tags: [],
-      searchTerms: [],
-      votesCount: 0,
-      isDeleted: true,
-      deletedAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
+    await prisma.discussion.update({
+      where: { id: discussionId },
+      data: {
+        title: "Deleted discussion",
+        content: "",
+        tags: [],
+        votesCount: 0,
+        isDeleted: true,
+      },
     });
+
     return NextResponse.json({
       success: true,
       message: "Discussion deleted.",
